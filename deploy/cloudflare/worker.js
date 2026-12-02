@@ -12,7 +12,11 @@
 const UPSTREAM = 'https://eregisters.health.go.ug'
 const PROXIED = /^\/(api|dhis-web-commons|dhis-web-commons-security)(\/|$)/
 const READ_ALLOWED = [
-    /^\/api\/(\d+\/)?(analytics|me|organisationUnits|programs|options|system|systemSettings|userSettings|staticContent|tracker\/events|dataStore|apps|icons|locales|loginConfig|i18n)(\/|$)/,
+    // analytics: only the aggregate endpoint and aggregate event counts. Line-level analytics (events/query, enrollments,
+    // trackedEntities) can return person attributes as columns, so they are refused.
+    /^\/api\/(\d+\/)?analytics$/,
+    /^\/api\/(\d+\/)?analytics\/events\/aggregate\/[A-Za-z0-9]{11}$/,
+    /^\/api\/(\d+\/)?(me|organisationUnits|programs|options|system|systemSettings|userSettings|staticContent|tracker\/events|dataStore|apps|icons|locales|loginConfig|i18n)(\/|$)/,
     /^\/dhis-web-commons\/(menu\/getModules\.action|.*\.(css|js|png|svg|gif|ico|woff2?))$/,
     /^\/dhis-web-commons-security\/logout\.action$/,
 ]
@@ -36,7 +40,7 @@ async function proxy(request, env) {
     if (read ? !readOk : !WRITE_ALLOWED.some((w) => w.methods.includes(method) && w.re.test(path)))
         return json(403, 'MARS is read-only: the request was blocked by the gateway.')
     // events must never be expanded into person details or relationships through the fields parameter
-    if (/tracker\/events/.test(path) && /attributes|relationships|enrollment\[|trackedEntity\[/i.test(url.searchParams.get('fields') || ''))
+    if (/tracker\/events/.test(path) && /attributes|relationships|enrollment\[|trackedEntity\[|\*|:all|:owner/i.test(url.searchParams.getAll('fields').join(',')))
         return json(403, 'Request blocked by the MARS gateway: patient details are not available.')
 
     const headers = new Headers()

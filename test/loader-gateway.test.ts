@@ -74,7 +74,7 @@ describe('gateway (worker.js)', async () => {
 
     it('reads that MARS uses are forwarded', async () => {
         upstreamOk()
-        for (const p of ['/api/tracker/events?program=x&fields=event', '/api/analytics/events/aggregate/x', '/api/organisationUnits', '/api/me', '/api/options']) expect((await call(p)).status).toBe(200)
+        for (const p of ['/api/tracker/events?program=x&fields=event', '/api/analytics/events/aggregate/ueBhWkWll5v', '/api/organisationUnits', '/api/me', '/api/options']) expect((await call(p)).status).toBe(200)
     })
     it('person records (names) are refused unless identified display is on', async () => {
         upstreamOk()
@@ -85,6 +85,17 @@ describe('gateway (worker.js)', async () => {
         upstreamOk()
         expect((await call('/api/tracker/events?fields=event,attributes')).status).toBe(403)
         expect((await call('/api/tracker/events?fields=relationships')).status).toBe(403)
+    })
+    it('line-level analytics (which can carry names) is refused; aggregate analytics is allowed', async () => {
+        upstreamOk()
+        for (const p of ['/api/analytics/events/query/ueBhWkWll5v?dimension=KSq9EyZ8ZFi', '/api/43/analytics/enrollments/query/ueBhWkWll5v', '/api/analytics/trackedEntities/query/QG9qZrGHLzV', '/api/analytics/rawData.json'])
+            expect((await call(p)).status).toBe(403)
+        expect((await call('/api/analytics?dimension=dx:x')).status).toBe(200)
+        expect((await call('/api/43/analytics/events/aggregate/ueBhWkWll5v?stage=x')).status).toBe(200)
+    })
+    it('events cannot be widened with wildcard field selections', async () => {
+        upstreamOk()
+        for (const f of ['*', ':all', ':owner', 'event,trackedEntity[*]']) expect((await call('/api/tracker/events?fields=' + encodeURIComponent(f))).status).toBe(403)
     })
     it('every write except sign-in is blocked', async () => {
         upstreamOk()
