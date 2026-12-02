@@ -35,6 +35,12 @@ const identified = (env) => env.MARS_IDENTIFIED === '1'
 const labType = `${STAGES.lab}.${DE.testType}`
 const labResult = `${STAGES.lab}.${DE.result}`
 const malariaTypes = Object.keys(MALARIA_TESTS).join(';')
+// Event counts use exact filters only (grouping by option-set fields crashes DHIS2 2.43.3): a malaria test type, then
+// optionally one result: exactly Positive, a species option ("Positive – …"), or exactly Negative.
+const labFilters = new Set([
+    ...Object.keys(MALARIA_TESTS).map((code) => `${labType}:EQ:${code}`),
+    `${labResult}:EQ:Positive`, `${labResult}:LIKE:Positive –`, `${labResult}:EQ:Negative`,
+])
 const hmisFields = new Set([
     ...Object.values(STOCK).flatMap(({ consumed, daysOut, onHand }) => [consumed, daysOut, onHand]),
     `${HMIS105.commoditiesDataset}.ACTUAL_REPORTS`, HMIS105.confirmed,
@@ -47,11 +53,11 @@ const eventFields = new Set([
 const uid = /^[A-Za-z][A-Za-z0-9]{10}$/
 
 function analyticsAllowed(params, events) {
-    const allowed = new Set(['dimension', 'skipMeta', ...(events ? ['stage', 'outputType'] : [])])
+    const allowed = new Set(['dimension', 'skipMeta', ...(events ? ['stage', 'outputType', 'filter'] : [])])
     const dimensions = new Set()
     for (const [key, value] of params) {
         if (!allowed.has(key)) return false
-        if (key === 'dimension') continue
+        if (key === 'dimension' || key === 'filter') continue
         if (params.getAll(key).length !== 1) return false
         if (key === 'stage' && value !== STAGES.lab && value !== STAGES.visit) return false
         if (key === 'outputType' && value !== 'EVENT') return false
@@ -62,13 +68,17 @@ function analyticsAllowed(params, events) {
         const [type, items, extra] = value.split(':')
         if (dimensions.has(type)) return false
         dimensions.add(type)
-        if (events && params.get('stage') === STAGES.lab && value === `${labType}:IN:${malariaTypes}`) continue
         if (extra !== undefined) return false
         if (type === 'ou' && items?.split(';').every((x) => x === 'LEVEL-6' || uid.test(x))) continue
         if (type === 'pe' && items?.split(';').every((x) => /^20\d{2}(0[1-9]|1[0-2])$/.test(x))) continue
         if (!events && type === 'dx' && items?.split(';').every((x) => hmisFields.has(x))) continue
-        if (events && params.get('stage') === STAGES.lab && value === labResult) continue
         return false
+    }
+    // filters (event counts on the laboratory stage only): exact known values, at most one test type and one result
+    const filters = params.getAll('filter').flatMap((part) => part.split(','))
+    if (filters.length) {
+        if (!events || params.get('stage') !== STAGES.lab || filters.length > 2 || !filters.every((f) => labFilters.has(f))) return false
+        if (filters.filter((f) => f.startsWith(labType)).length !== 1 || filters.filter((f) => f.startsWith(labResult)).length > 1) return false
     }
     return dimensions.has('ou') && dimensions.has('pe') && (events ? params.has('stage') : dimensions.has('dx'))
 }

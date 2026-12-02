@@ -46,3 +46,13 @@ Reviewed `2f34c7c` on `main` against `docs/CODEX_AUDIT_HANDOFF.md`, using the cu
 - Local type checking and the standalone build passed. The local suite passed 98 tests and skipped the optional live test. The standalone build still reports chunk-size warnings.
 - A synthetic wide-account Chrome run opened all eight dashboard pages. It verified summary loading, the district-triggered patient pull and the gateway's handling of the built app's requests.
 - A synthetic identified-account Chrome run exercised all eight pages for a facility, sub-county and district across all data, the current partial month, a quarter and a custom range with no data. It verified the Ask MARS answer about resistance, checked that the timeline could not be downloaded as a picture, and generated all three report formats. All three Office archives contained the anonymous patient ID and no patient name or eRegisters person ID. The Word export contained no timeline image.
+
+## Follow-up after live verification (2 December 2026)
+
+Verified against live eRegisters (DHIS2 2.43.3) with the Pader district account, read-only.
+
+- **H1 fix revised.** The audit fix grouped event counts by the test-type and result fields. eRegisters answers that with HTTP 500 (a DHIS2 2.43.3 defect when option-set fields are used as aggregate dimensions), so every summary count was unavailable. Counts now use **exact filters**, one set per test method: test type `EQ`, then result `EQ:Positive`, `LIKE:Positive –` (species options, en-dash in option codes) or `EQ:Negative`. This applies the same rule as `classifyResult` and cannot count other results that merely contain "Positive". The gateway accepts only these exact filter values and no longer accepts the option-set dimensions. Live totals matched the earlier broad match (19,582 positives, Jul–Nov) and the patient records (July: 6,243 server-counted vs 6,244 records).
+- **M3 fixed.** The reporting day and month use Uganda time (UTC+3) in both the browser and the loader. A custom range that reaches the current month is marked "(to date)". Ask MARS answers "no data" for "last month" or "last quarter" when that period is not loaded, rather than substituting another period.
+- **M4 fixed.** The finding says "positive visits".
+- Live checks passed in district mode (patient records, 51 facilities, no failed requests, no warnings) and in wide mode (summary counts only, 1.4 s).
+- Still open: M1, M2, M5, M6, L1, L2 and the rule questions. Identified mode and the Open in eRegisters link remain unverified against live data.

@@ -6,10 +6,10 @@
 // Every paged pull is audited (distinct records = the server's total, otherwise retried once and reported), because
 // facilities enter data during the day and pages can shift while they are read.
 import { DE, FIRST_MONTH, HMIS105, MALARIA_TESTS, ANTIMALARIALS, PROGRAM, STAGES, STOCK } from '../config/eregisters'
-import { dataMonths } from '../engine/periods'
-import type { Dataset, Med, ServerCounts, StockKey, Test } from '../engine/types'
+import { dataMonths, kampalaDay } from '../engine/periods'
+import type { CountTable, Dataset, Med, ServerCounts, StockKey, Test } from '../engine/types'
 import type { PatientCache } from './cache'
-import { addLabCounts, buildUnits, toCounts, toDxTable, toMed, toTest, type AnalyticsGrid, type RawEvent } from './transform'
+import { buildUnits, toCounts, toDxTable, toMed, toTest, type AnalyticsGrid, type RawEvent } from './transform'
 
 export interface DataEngineLike {
     query: (q: Record<string, { resource: string; id?: string; params?: Record<string, unknown> }>, opts?: { signal?: AbortSignal }) => Promise<any>
@@ -201,7 +201,7 @@ export interface LoadResult {
 
 export async function loadDataset(eng: DataEngineLike, scope: UserScope, onProgress: Progress = () => {}, signal?: AbortSignal, opts: { cache?: PatientCache | null; forceWide?: boolean; now?: Date } = {}): Promise<LoadResult> {
     const now = opts.now || new Date()
-    const today = iso(now)
+    const today = kampalaDay(now)
     const months = dataMonths(now)
     const warnings: string[] = []
     const rootIds = scope.roots.map((r) => r.id)
@@ -242,11 +242,12 @@ export async function loadDataset(eng: DataEngineLike, scope: UserScope, onProgr
     const testType = `${STAGES.lab}.${DE.testType}`
     const result = `${STAGES.lab}.${DE.result}`
     const facilityIds = Object.values(units).filter((u) => u.level === 6).map((u) => u.id)
-    const eventGrids = async (stage: string, items: string[], monthsHere = months, facilities = facilityIds, unitDimension = ou): Promise<AnalyticsGrid[]> => {
+    const eventGrids = async (stage: string, filters: string[], monthsHere = months, facilities = facilityIds, unitDimension = ou): Promise<AnalyticsGrid[]> => {
         // DHIS2 returns a conflict when an event aggregate exceeds its result limit. Partition into disjoint requests.
         try {
             const grid: AnalyticsGrid = await retry(() => get(eng, `analytics/events/aggregate/${PROGRAM}`, {
-                stage, dimension: [unitDimension, `pe:${monthsHere.join(';')}`, ...items],
+                stage, dimension: [unitDimension, `pe:${monthsHere.join(';')}`],
+                ...(filters.length ? { filter: filters } : {}),
                 outputType: 'EVENT', skipMeta: true,
             }, signal))
             if (!Array.isArray(grid?.headers) || !Array.isArray(grid?.rows)) throw new Error('Unexpected eRegisters event analytics response')
@@ -257,15 +258,15 @@ export async function loadDataset(eng: DataEngineLike, scope: UserScope, onProgr
             if (signal?.aborted || Number(status) !== 409 || !/limit|maximum|max number|too many|more than/i.test(message)) throw e
             if (monthsHere.length > 1) {
                 const middle = Math.ceil(monthsHere.length / 2)
-                return [...await eventGrids(stage, items, monthsHere.slice(0, middle), facilities, unitDimension),
-                    ...await eventGrids(stage, items, monthsHere.slice(middle), facilities, unitDimension)]
+                return [...await eventGrids(stage, filters, monthsHere.slice(0, middle), facilities, unitDimension),
+                    ...await eventGrids(stage, filters, monthsHere.slice(middle), facilities, unitDimension)]
             }
             if (facilities.length <= 1) throw e
             const middle = Math.ceil(facilities.length / 2)
             const left = facilities.slice(0, middle)
             const right = facilities.slice(middle)
-            return [...await eventGrids(stage, items, monthsHere, left, `ou:${left.join(';')}`),
-                ...await eventGrids(stage, items, monthsHere, right, `ou:${right.join(';')}`)]
+            return [...await eventGrids(stage, filters, monthsHere, left, `ou:${left.join(';')}`),
+                ...await eventGrids(stage, filters, monthsHere, right, `ou:${right.join(';')}`)]
         }
     }
     const emptyCounts = (): ServerCounts => ({ tests: {}, rdt: {}, bs: {}, pcr: {}, pos: {}, neg: {}, posRdt: {}, negRdt: {}, posBs: {}, negBs: {}, visits: {} })
@@ -273,15 +274,33 @@ export async function loadDataset(eng: DataEngineLike, scope: UserScope, onProgr
     let countsFailed = false
     let countsAsOf: string | null = null
     try {
-        const malariaType = `${testType}:IN:${Object.keys(MALARIA_TESTS).join(';')}`
-        const [tests, results, visits, sys] = await Promise.all([
-            eventGrids(STAGES.lab, [malariaType]),
-            eventGrids(STAGES.lab, [malariaType, result]),
+        // Exact filters, one set per test method. Grouping by the test-type or result fields (option sets) makes
+        // DHIS2 2.43.3 fail with HTTP 500, so each count is its own filtered query. Positive = the result is exactly
+        // "Positive" or a species option ("Malaria: Positive – …", en-dash in eRegisters option codes): the same rule as
+        // classifyResult, and nothing else that merely contains "Positive".
+        const add = (into: CountTable, grids: AnalyticsGrid[]) => {
+            for (const g of grids) for (const [f, byMonth] of Object.entries(toCounts(g))) for (const [m, v] of Object.entries(byMonth)) {
+                const row = (into[f] ??= {})
+                row[m] = (row[m] ?? 0) + v
+            }
+        }
+        const methodKeys = { rdt: ['rdt', 'posRdt', 'negRdt'], bs: ['bs', 'posBs', 'negBs'], pcr: ['pcr', null, null] } as const
+        const jobs: Promise<void>[] = []
+        for (const [code, method] of Object.entries(MALARIA_TESTS)) {
+            const tt = `${testType}:EQ:${code}`
+            const [kTests, kPos, kNeg] = methodKeys[method]
+            const count = (filters: string[], keys: (keyof ServerCounts | null)[]) =>
+                jobs.push(eventGrids(STAGES.lab, filters).then((g) => keys.forEach((k) => k && add((counts[k] ??= {}), g))))
+            count([tt], ['tests', kTests])
+            count([tt, `${result}:EQ:Positive`], ['pos', kPos])
+            count([tt, `${result}:LIKE:Positive –`], ['pos', kPos])
+            count([tt, `${result}:EQ:Negative`], ['neg', kNeg])
+        }
+        const [visits, sys] = await Promise.all([
             eventGrids(STAGES.visit, []),
             get(eng, 'system/info', { fields: 'lastAnalyticsTableSuccess' }, signal).catch(() => null),
+            ...jobs,
         ])
-        for (const g of tests) addLabCounts(g, counts, testType)
-        for (const g of results) addLabCounts(g, counts, testType, result)
         for (const key of ['pos', 'neg'] as const) for (const [f, byMonth] of Object.entries(counts[key])) {
             for (const m of Object.keys(byMonth)) {
                 if ((counts.pos[f]?.[m] ?? 0) + (counts.neg[f]?.[m] ?? 0) > (counts.tests[f]?.[m] ?? 0)) {
@@ -289,7 +308,7 @@ export async function loadDataset(eng: DataEngineLike, scope: UserScope, onProgr
                 }
             }
         }
-        for (const g of visits) for (const [f, byMonth] of Object.entries(toCounts(g))) Object.assign(counts.visits[f] ??= {}, byMonth)
+        add(counts.visits, visits as AnalyticsGrid[])
         countsAsOf = sys?.lastAnalyticsTableSuccess ? String(sys.lastAnalyticsTableSuccess).slice(0, 10) : null
     } catch (e: any) {
         if (signal?.aborted) throw e

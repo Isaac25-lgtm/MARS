@@ -52,3 +52,17 @@ describe('anonymous ID', () => {
         expect(ids.size).toBe(20000)
     })
 })
+
+describe('reporting dates in Uganda time', async () => {
+    const { kampalaDay, dataMonths, customPeriod } = await import('../src/engine/periods')
+    it('the reporting day follows East Africa Time, whatever the browser time zone', () => {
+        expect(kampalaDay(new Date('2026-11-30T22:30:00Z'))).toBe('2026-12-01')
+        expect(kampalaDay(new Date('2026-11-30T20:59:00Z'))).toBe('2026-11-30')
+        expect(dataMonths(new Date('2026-11-30T22:30:00Z')).slice(-1)[0]).toBe('202612')
+    })
+    it('a custom range that reaches the current month is marked partial', () => {
+        const M = ['202607', '202608', '202609']
+        expect(customPeriod(M, '202608', '202609')).toMatchObject({ partial: true, label: 'Aug 2026 – Sep 2026 (to date)' })
+        expect(customPeriod(M, '202607', '202608').partial).toBe(false)
+    })
+})

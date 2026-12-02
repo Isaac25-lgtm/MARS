@@ -10,6 +10,8 @@ import { CAUTION, topFacilities } from './insights'
 import { useStore, type Page } from './store'
 
 const SUGG = ['How many tested positive again this month?', 'Which facilities have the most patients positive again?', 'Positivity last month', 'Is antimalarial resistance confirmed?', 'AL stock-outs', 'Tests with no result', 'Show me patient journeys']
+/** A named period that is not loaded: answered with "no data", never silently replaced by another period. */
+const NO_PERIOD: Period = { id: 'none', label: 'that period', months: [] }
 type Msg = { me: boolean; text: string; go?: { unit: string; page: Page } }
 const PAGE_NAME: Record<Page, string> = { overview: 'Overview', testing: 'Testing', repeats: 'Positive again', journeys: 'Patient journeys', treatment: 'Treatment & stock', map: 'Map', dq: 'Data quality', report: 'Report' }
 
@@ -43,9 +45,9 @@ export default function Ask() {
         let m: RegExpMatchArray | null
         if (/\b(all|overall|since july|so far)\b/.test(t)) return P.all
         if (/\b(this|current) month\b/.test(t)) return P.m[0] || null
-        if (/\b(last|previous) month\b/.test(t)) return P.m[1] || P.m[0] || null
+        if (/\b(last|previous) month\b/.test(t)) return P.m[1] || NO_PERIOD
         if (/\b(this|current) quarter\b/.test(t)) return P.q[0] || null
-        if (/\b(last|previous) quarter\b/.test(t)) return P.q[1] || null
+        if (/\b(last|previous) quarter\b/.test(t)) return P.q[1] || NO_PERIOD
         if ((m = t.match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b(?:\s+(20\d\d))?/))) {
             const mo = String(MON.findIndex((x) => x.toLowerCase() === m![1]) + 1).padStart(2, '0')
             const hit = P.m.find((p) => p.id.slice(4) === mo && (!m![2] || p.id.startsWith(m![2])))
@@ -62,6 +64,7 @@ export default function Ask() {
             return { me: false, text: `MARS cannot confirm antimalarial resistance or treatment failure. It shows patients who test **positive again ${REPEAT.min}–${REPEAT.max} days** after an earlier positive, which can also be a new infection, a missed dose, or an RDT that stays positive after cure. ${CAUTION} Confirmation needs formal testing: therapeutic efficacy studies, molecular markers or laboratory investigation.`, go: { unit: st.unit, page: 'repeats' } }
         const u = findUnit(t) || st.unit
         const per = findPeriod(t) || CUR
+        if (!per.months.length) return { me: false, text: `There is no data for ${per.label} yet. eRegisters data in MARS run from ${P.all.label.replace(' (all data)', '')}.` }
         const name = ds.units[u]?.name || ''
         const where = `**${name}**, ${per.label}`
         const PG: [Page, RegExp][] = [['journeys', /journey|history|timeline/], ['repeats', /again|repeat|return|came back|recurr|suspect/], ['treatment', /treat|antimalarial|\bal\b|artemether|lumefantrine|medicine|stock/], ['dq', /quality|no result|blank|duplicate|same.?day|missing/], ['map', /\bmaps?\b/], ['testing', /test|positiv|rdt|microscop|slide|b\/s/], ['overview', /overview|summary|home/]]

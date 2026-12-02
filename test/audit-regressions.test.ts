@@ -28,18 +28,25 @@ function analyticsServer(opts: { fail?: boolean; stock?: string[][]; facilityOnl
             if (resource.startsWith('analytics/events/aggregate/')) {
                 if (opts.fail) throw new Error('analytics unavailable')
                 if (params?.stage !== STAGES.lab) return { r: grid(['ou', 'pe', 'value'], []) }
+                // Filtered counts, as eRegisters answers them (grouping by option-set fields fails upstream with HTTP 500).
+                if ((params?.dimension as string[] | undefined)?.some((d) => d.startsWith(`${STAGES.lab}.`))) throw Object.assign(new Error('could not initialize proxy'), { httpStatusCode: 500 })
                 const type = `${STAGES.lab}.${DE.testType}`
-                const result = `${STAGES.lab}.${DE.result}`
-                if ((params?.dimension as string[])?.includes(result)) {
-                    return { r: grid([type, result, 'ou', 'pe', 'value'], [
-                        ['Malaria Test RDT', 'Positive', 'F1', '202607', '2'],
-                        ['Malaria Test RDT', 'Malaria: Positive – Plasmodium falciparum', 'F1', '202607', '1'],
-                        ['Malaria Test RDT', 'Other: Positive', 'F1', '202607', '4'],
-                        ['Malaria Test RDT', 'Negative', 'F1', '202607', '3'],
-                        ['Other test', 'Positive', 'F1', '202607', '10'],
-                    ]) }
+                const filters = ([] as unknown[]).concat(params?.filter ?? []).flatMap((f) => String(f).split(','))
+                const upstream: [string, string, number][] = [
+                    ['Malaria Test RDT', 'Positive', 2],
+                    ['Malaria Test RDT', 'Malaria: Positive – Plasmodium falciparum', 1],
+                    ['Malaria Test RDT', 'Other: Positive', 4],
+                    ['Malaria Test RDT', 'Negative', 3],
+                    ['Other test', 'Positive', 10],
+                ]
+                const matches = (row: [string, string, number], f: string) => {
+                    const [field, op, ...rest] = f.split(':')
+                    const value = rest.join(':')
+                    const x = field === type ? row[0] : row[1]
+                    return op === 'EQ' ? x === value : op === 'LIKE' ? x.includes(value) : op === 'IN' ? value.split(';').includes(x) : false
                 }
-                return { r: grid([type, 'ou', 'pe', 'value'], [['Malaria Test RDT', 'F1', '202607', '10']]) }
+                const n = upstream.filter((row) => filters.every((f) => matches(row, f))).reduce((a, row) => a + row[2], 0)
+                return { r: grid(['ou', 'pe', 'value'], n ? [['F1', '202607', String(n)]] : []) }
             }
             if (resource === 'analytics') return { r: grid(['dx', 'ou', 'pe', 'value'], opts.stock || []) }
             if (resource === 'tracker/events') {
@@ -93,7 +100,7 @@ it('keeps parent patient metrics unknown until every facility has record coverag
     expect(eng.testing('N', month).blankOld).toBeNull()
 })
 
-it('classifies grouped analytics by malaria test type and exact result', async () => {
+it('counts with exact malaria test-type and result filters (no grouping by option sets)', async () => {
     const { ds } = await loadDataset(analyticsServer(), scope, undefined, undefined, { now })
     expect(new Engine(ds).testing('D', month)).toMatchObject({ tests: 10, pos: 3, neg: 3, positivity: 50, posRdt: 3 })
 })

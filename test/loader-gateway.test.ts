@@ -115,13 +115,23 @@ describe('gateway (worker.js)', async () => {
     it('the config endpoint reports the switches', async () => {
         expect(await (await call('/mars/config')).json()).toEqual({ identified: false, hmisCheck: false })
     })
-    it('limits the aggregate route to MARS reporting dimensions', async () => {
+    it('limits the aggregate route to MARS reporting dimensions and exact count filters', async () => {
         upstreamOk()
         const prefix = '/api/43/analytics/events/aggregate/ueBhWkWll5v?stage=zKGWob5AZKP&dimension=ou:AbCdEfGhIjK;LEVEL-6&dimension=pe:202607'
-        const labDimension = `${STAGES.lab}.${DE.testType}:IN:${Object.keys(MALARIA_TESTS).join(';')}`
-        expect((await call(prefix + '&dimension=' + encodeURIComponent(labDimension))).status).toBe(200)
-        const appDimensions = encodeURIComponent('ou:AbCdEfGhIjK;LEVEL-6,pe:202607,' + labDimension + `,${STAGES.lab}.${DE.result}`)
-        expect((await call(`/api/43/analytics/events/aggregate/${PROGRAM}?stage=${STAGES.lab}&dimension=${appDimensions}`)).status).toBe(200)
+        const type = `${STAGES.lab}.${DE.testType}:EQ:Malaria Test RDT`
+        const ok = (...filters: string[]) => prefix + filters.map((f) => '&filter=' + encodeURIComponent(f)).join('')
+        expect((await call(ok(type))).status).toBe(200)
+        for (const r of ['EQ:Positive', 'LIKE:Positive –', 'EQ:Negative']) expect((await call(ok(type, `${STAGES.lab}.${DE.result}:${r}`))).status).toBe(200)
+        // the App Platform joins array parameters with commas
+        expect((await call(prefix + '&filter=' + encodeURIComponent(`${type},${STAGES.lab}.${DE.result}:EQ:Positive`))).status).toBe(200)
+        // grouping by option-set fields (crashes DHIS2 2.43.3) and person attributes are refused
+        expect((await call(prefix + '&dimension=' + encodeURIComponent(`${STAGES.lab}.${DE.result}`))).status).toBe(403)
+        expect((await call(prefix + '&dimension=KSq9EyZ8ZFi')).status).toBe(403)
+        // any other filter value, a filter on another stage, or a result filter without a test type is refused
+        expect((await call(ok(type, `${STAGES.lab}.${DE.result}:LIKE:a`))).status).toBe(403)
+        expect((await call(ok('KSq9EyZ8ZFi:LIKE:a'))).status).toBe(403)
+        expect((await call(ok(`${STAGES.lab}.${DE.result}:EQ:Positive`))).status).toBe(403)
+        expect((await call(prefix.replace('zKGWob5AZKP', STAGES.visit) + '&filter=' + encodeURIComponent(type))).status).toBe(403)
         expect((await call(prefix + '&dimension=unsupportedDimension')).status).toBe(403)
         expect((await call(prefix + '&unexpectedParameter=value')).status).toBe(403)
     })

@@ -69,7 +69,7 @@ export function findings(eng: Engine, uid: string, per: Period, M: string[]): st
         out.push(`${fint(p.positivePatients)} people tested positive; ${fint(p.suspectedPatients)} of them (${fmt(p.suspectedPct)}%) tested positive again ${REPEAT.min}–${REPEAT.max} days after an earlier positive.`)
         const top = topFacilities(eng, uid, per, 3).filter((f) => f.id !== uid)
         if (top.length && p.suspectedPatients) out.push(`Most of these patients were seen at ${top.map((f) => `${f.name} (${fint(f.n)})`).join(', ')}.`)
-        if (p.treatedPct != null) out.push(`An antimalarial was recorded for ${fmt(p.treatedPct)}% of positive patients; artemether/lumefantrine for ${fmt(p.alPct)}%.`)
+        if (p.treatedPct != null) out.push(`An antimalarial was recorded for ${fmt(p.treatedPct)}% of positive visits; artemether/lumefantrine for ${fmt(p.alPct)}%.`)
         if (p.sameDay) out.push(`${fint(p.sameDay)} same-day repeat visits are flagged as possible double entries.`)
     } else {
         out.push(`Open a district to see patient-level findings (repeat positives, treatment and patient journeys).`)
