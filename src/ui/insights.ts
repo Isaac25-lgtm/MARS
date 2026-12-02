@@ -80,3 +80,27 @@ export function findings(eng: Engine, uid: string, per: Period, M: string[]): st
     if (s.reporters.rdt) out.push(`${fint(s.out.rdt)} of ${fint(s.reporters.rdt)} facilities with valid RDT stock-out data reported RDT stock-out days.`)
     return out
 }
+
+/** Line-list filter by the test that confirmed each positive (agreed 3 Dec 2026: microscopy clients are of most interest,
+ *  because an RDT can stay positive after cure). */
+export type TestFilter = 'all' | 'bs' | 'bsRepeat' | 'rdt'
+export const TEST_FILTERS: { id: TestFilter; label: string }[] = [
+    { id: 'all', label: 'All clients' },
+    { id: 'bs', label: 'Microscopy (B/s) clients' },
+    { id: 'bsRepeat', label: 'B/s at the repeat visit' },
+    { id: 'rdt', label: 'RDT only' },
+]
+type PairLike = { first: { methods: string[] }; second: { methods: string[] } }
+export const usesBs = (r: PairLike) => r.first.methods.includes('bs') || r.second.methods.includes('bs')
+export function matchesTest(r: PairLike, f: TestFilter): boolean {
+    if (f === 'bs') return usesBs(r)
+    if (f === 'bsRepeat') return r.second.methods.includes('bs')
+    if (f === 'rdt') return [...r.first.methods, ...r.second.methods].every((m) => m === 'rdt')
+    return true
+}
+/** Number of distinct clients (people) matching each filter. */
+export function testFilterCounts(pairs: (PairLike & { p: string })[]): Record<TestFilter, number> {
+    const out = {} as Record<TestFilter, number>
+    for (const f of TEST_FILTERS) out[f.id] = new Set(pairs.filter((r) => matchesTest(r, f.id)).map((r) => r.p)).size
+    return out
+}

@@ -6,6 +6,7 @@ import { addDistrict, loadDistrictRecords, loadShapes, type LoadResult, type Use
 import { Engine } from '../engine/engine'
 import { buildPeriods, customPeriod, type PeriodSets } from '../engine/periods'
 import type { Dataset, Period } from '../engine/types'
+import type { TestFilter } from './insights'
 
 export const PAGES = ['overview', 'testing', 'repeats', 'journeys', 'treatment', 'map', 'dq', 'report'] as const
 export type Page = (typeof PAGES)[number]
@@ -24,6 +25,8 @@ export interface UiState {
     from: string
     to: string
     journey: string | null
+    /** line-list filter by test type (B/s or RDT), shared by the Positive again and Patient journeys lists */
+    testFilter: TestFilter
 }
 
 interface Store {
@@ -67,7 +70,7 @@ export function StoreProvider({ data, scope, config, cache, children }: { data: 
     const eng = useMemo(() => new Engine(ds), [ds])
     const M = ds.months
     const P = useMemo(() => buildPeriods(M), [M])
-    const [st, setSt] = useState<UiState>(() => ({ unit: ds.root, ptype: 'all', pid: 'all', from: M[0] || '', to: M[M.length - 1] || '', journey: null }))
+    const [st, setSt] = useState<UiState>(() => ({ unit: ds.root, ptype: 'all', pid: 'all', from: M[0] || '', to: M[M.length - 1] || '', journey: null, testFilter: 'all' }))
     const [page, setPage] = useState<Page>(pageFromHash)
     const [loading, setLoading] = useState<Store['loading']>(null)
     const pending = useRef(new Map<string, Promise<void>>())

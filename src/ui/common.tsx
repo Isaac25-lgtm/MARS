@@ -2,7 +2,7 @@
 import type { ReactNode } from 'react'
 import { mlab, mshort } from '../engine/periods'
 import type { Period } from '../engine/types'
-import { CAUTION } from './insights'
+import { CAUTION, TEST_FILTERS, type TestFilter } from './insights'
 import { Rich } from './rich'
 import { useStore, type Page } from './store'
 import { useTip } from './Tip'
@@ -65,4 +65,18 @@ export const Caution = () => <p className="caution">{CAUTION}</p>
 
 export function Empty({ children }: { children: ReactNode }) {
     return <p className="muted">{children}</p>
+}
+
+/** Dropdown to sieve the client line list by test type, with the number of clients for each option. */
+export function TestFilterSelect({ counts }: { counts: Record<TestFilter, number> }) {
+    const { st, set } = useStore()
+    return (
+        <select className="insel no-export" value={st.testFilter} onChange={(e) => set({ testFilter: e.target.value as TestFilter })} aria-label="Filter clients by test type">
+            {TEST_FILTERS.map((f) => (
+                <option key={f.id} value={f.id}>
+                    {f.label} ({counts[f.id]})
+                </option>
+            ))}
+        </select>
+    )
 }

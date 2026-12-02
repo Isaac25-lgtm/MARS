@@ -8,9 +8,9 @@ import { loadJourney } from '../../data/loader'
 import { anonId, type RawEvent } from '../../data/transform'
 import { REPEAT } from '../../engine/engine'
 import { daysBetween, dayLabel } from '../../engine/periods'
-import { Caution, PageHead } from '../common'
+import { Caution, PageHead, TestFilterSelect } from '../common'
 import { fint } from '../format'
-import { SUSPECTED_DEF } from '../insights'
+import { matchesTest, SUSPECTED_DEF, testFilterCounts } from '../insights'
 import { NeedsDistrict, Panel } from '../Layout'
 import { useStore } from '../store'
 
@@ -58,14 +58,16 @@ export function Journeys() {
     const { eng, ds, st, set, CUR, scope, config } = useStore()
     const u = st.unit
     const p = eng.patients(u, CUR)
+    const allPairs = useMemo(() => eng.repeatsIn(u, CUR), [eng, u, CUR])
+    const filterCounts = testFilterCounts(allPairs)
     const people = useMemo(() => {
         const m = new Map<string, { p: string; last: string; n: number; ou: string }>()
-        for (const r of eng.repeatsIn(u, CUR)) {
+        for (const r of allPairs.filter((x) => matchesTest(x, st.testFilter))) {
             const x = m.get(r.p)
             m.set(r.p, { p: r.p, last: x && x.last > r.second.d ? x.last : r.second.d, n: (x?.n || 0) + 1, ou: r.second.ou })
         }
         return [...m.values()].sort((a, b) => b.last.localeCompare(a.last))
-    }, [eng, u, CUR])
+    }, [allPairs, st.testFilter])
     const [q, setQ] = useState('')
     const shown = people.filter((x) => !q.trim() || anonId(x.p).toLowerCase().includes(q.trim().toLowerCase()) || (ds.units[x.ou]?.name || '').toLowerCase().includes(q.trim().toLowerCase()))
     const sel = st.journey && people.some((x) => x.p === st.journey) ? st.journey : shown[0]?.p || null
@@ -82,7 +84,7 @@ export function Journeys() {
                 <Caution />
             </PageHead>
             <div className="journeys">
-                <Panel title="Patients" sub={`${fint(people.length)} in this place and period`} name="Patients">
+                <Panel title="Patients" sub={`${fint(people.length)} in this place and period`} name="Patients" extra={allPairs.length > 0 ? <TestFilterSelect counts={filterCounts} /> : undefined}>
                     <input className="j-search" placeholder="Search ID or facility…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search patients" />
                     <ul className="j-list">
                         {shown.slice(0, 300).map((x) => (

@@ -6,7 +6,10 @@ import { REPEAT, type Engine } from '../engine/engine'
 import { dayLabel, mlab } from '../engine/periods'
 import type { Band, Period } from '../engine/types'
 import { fint, fmt } from '../ui/format'
-import { CAUTION, findings, SUSPECTED_DEF, unitRows } from '../ui/insights'
+import { CAUTION, findings, SUSPECTED_DEF, unitRows, usesBs } from '../ui/insights'
+
+const TEST_NAME: Record<string, string> = { rdt: 'RDT', bs: 'Microscopy (B/s)', pcr: 'PCR' }
+const testNames = (ms: string[]) => ms.map((m) => TEST_NAME[m] || m).join(' + ')
 
 export interface Cell {
     v: string | number | null
@@ -113,8 +116,8 @@ export function buildReport(eng: Engine, unit: string, per: Period, M: string[],
         const pairs = eng.repeatsIn(unit, per).sort((a, b) => b.second.d.localeCompare(a.second.d))
         m.tables.push({
             title: `Patients positive again within ${REPEAT.min}–${REPEAT.max} days (anonymous IDs)`,
-            head: ['Patient', 'Health facility', 'First positive', 'Positive again', 'Days apart', 'Antimalarial at first visit'],
-            rows: pairs.map((r) => [{ v: anonId(r.p) }, { v: ds.units[r.second.ou]?.name || '' }, { v: dayLabel(r.first.d) }, { v: dayLabel(r.second.d) }, { v: r.gap }, { v: r.first.antimalarial ? r.first.meds.join(', ') : 'not recorded' }]),
+            head: ['Patient', 'Health facility', 'First positive', 'Positive again', 'Days apart', 'Test at first positive', 'Test at repeat', 'Microscopy (B/s) client', 'Antimalarial at first visit'],
+            rows: pairs.map((r) => [{ v: anonId(r.p) }, { v: ds.units[r.second.ou]?.name || '' }, { v: dayLabel(r.first.d) }, { v: dayLabel(r.second.d) }, { v: r.gap }, { v: testNames(r.first.methods) }, { v: testNames(r.second.methods) }, { v: usesBs(r) ? 'Yes' : 'No' }, { v: r.first.antimalarial ? r.first.meds.join(', ') : 'not recorded' }]),
             note: CAUTION,
         })
         const mix = eng.medicineMix(unit, per)
