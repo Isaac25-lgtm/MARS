@@ -42,3 +42,6 @@ details summary{cursor:pointer;margin:8px 0;font-size:13px;color:#1f5c82}
 /* text columns read left to right; numbers stay right-aligned */
 .dt th:not(.r),.dt td:not(.r){text-align:left}
 .mini-tbl td:first-child,.mini-tbl th:first-child{text-align:left}
+
+/* narrow patients panel: the test filter takes its own full-width line instead of being cut off */
+.journeys .ph h3 .insel{flex:1 1 100%;min-width:0;max-width:100%}

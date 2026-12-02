@@ -104,3 +104,15 @@ Two further integrity cases surfaced while tracing the normal entry points. In `
 Local verification passed dependency installation, type checking and 117 synthetic tests. The Python golden regenerated exactly (36 place/period combinations). The standalone build passed with its existing chunk-size warning. The browser test failed against the baseline bundle on an unavailable month, then passed on the repaired bundle.
 
 **Live verification outstanding.** The loader changed. Neither the district nor wide eRegisters check ran in Round 2 because the credential environment variables were absent. Live option membership, mixed-role access, identified lookups, deep links and live timing remain unverified this round. No deployment or eRegisters write was performed.
+
+## Round 2: live verification and one data-integrity fix (3 December 2026)
+
+Codex's Round 2 changes were checked against live eRegisters (Pader account, read-only):
+
+- District mode: 61,210 tests and 22,342 medicine records loaded with no failed requests and no warnings. The new unreadable-record and malformed-response checks did not fire on real data.
+- Wide mode: summary counts loaded in 1.3 s. December showed as unavailable (eRegisters analytics last ran 23 November), not as zero.
+- In a browser through the gateway: all eight pages, the B/s / RDT filter (carried to Patient journeys), Ask MARS and all three exports work, with no page errors.
+
+**New finding, fixed (High, R7):** facilities still enter an older DHA-PPQ product code, `M030190701E` ("Dihydroartemisinin/Piperaquine 20/160mg Tablet"), which is outside the current "Essential Medicines and Supplies" option set. MARS did not treat it as an antimalarial: 297 Pader records (about 1.3% of antimalarial records) were missing from treatment linkage, and journeys showed the raw code. Treatment antimalarials that are in the option set but were missed by the original keyword list (artemotil/arteether, atovaquone-proguanil, chloroquine, mefloquine) were also added. They have no Pader records today. Prevention-only SP regimens and hydroxychloroquine remain excluded. Live effect: medicine records 22,342 → 22,654; antimalarial recorded on positive visits 70.0% → 71.4%. Tests added.
+
+Cosmetic: the test-type filter in the narrow Patient journeys panel was cut off; it now takes its own line.

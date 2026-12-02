@@ -66,3 +66,16 @@ describe('reporting dates in Uganda time', async () => {
         expect(customPeriod(M, '202607', '202608').partial).toBe(false)
     })
 })
+
+describe('antimalarial codes', async () => {
+    const { medicineGroup, ANTIMALARIALS } = await import('../src/config/eregisters')
+    it('counts the older DHA-PPQ code still entered by facilities (outside the current option set)', () => {
+        const m = toMed({ event: 'M9', trackedEntity: 'TE1', orgUnit: 'F1', occurredAt: '2026-10-12', dataValues: [{ dataElement: 'ZDN18IlfOGh', value: 'M030190701E' }, { dataElement: 'Wx7x4sMAa62', value: 'V1' }] })
+        expect(m?.code).toBe('M030190701E')
+        expect(medicineGroup('M030190701E')).toBe('Dihydroartemisinin/piperaquine (DHA-PPQ)')
+    })
+    it('treatment antimalarials are included; prevention-only SP regimens are not', () => {
+        for (const code of ['M04A03304A458E', 'M04A03307A464E', 'M04A03505A741E', 'M04A03301A449P']) expect(ANTIMALARIALS[code]).toBeTruthy()
+        for (const code of ['M04A03510A753E', 'M04A03509A752E', 'M04A03306A463E']) expect(ANTIMALARIALS[code]).toBeUndefined()
+    })
+})
