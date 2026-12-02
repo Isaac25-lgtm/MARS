@@ -103,6 +103,8 @@ export interface Encounter {
     d: string
     v: string | null
     methods: ('rdt' | 'bs' | 'pcr')[]
+    /** Every malaria test method on this visit, including non-positive tests. */
+    allMethods: Test['m'][]
     species?: string
     antimalarial: boolean
     al: boolean
@@ -123,6 +125,7 @@ export interface SameDayIssue {
     d: string
     ou: string
     facilities: string[]
+    visitKeys: string[]
     visits: number
 }
 

@@ -74,7 +74,7 @@ export function TestFilterSelect({ counts }: { counts: Record<TestFilter, number
         <select className="insel no-export" value={st.testFilter} onChange={(e) => set({ testFilter: e.target.value as TestFilter })} aria-label="Filter clients by test type">
             {TEST_FILTERS.map((f) => (
                 <option key={f.id} value={f.id}>
-                    {f.label} ({counts[f.id]})
+                    {f.label} ({counts[f.id]} {counts[f.id] === 1 ? 'person' : 'people'})
                 </option>
             ))}
         </select>

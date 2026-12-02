@@ -3,7 +3,7 @@
 // Exports are aggregate by default: patients appear only as anonymous IDs, never names.
 import { anonId } from '../data/transform'
 import { REPEAT, type Engine } from '../engine/engine'
-import { dayLabel, mlab } from '../engine/periods'
+import { dayLabel, mlab, reportingTime } from '../engine/periods'
 import type { Band, Period } from '../engine/types'
 import { fint, fmt } from '../ui/format'
 import { CAUTION, findings, SUSPECTED_DEF, unitRows, usesBs } from '../ui/insights'
@@ -79,7 +79,7 @@ export function buildReport(eng: Engine, unit: string, per: Period, M: string[],
         period: per.label,
         comparison: null,
         generatedBy: user,
-        generatedAt: new Date().toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }),
+        generatedAt: reportingTime(new Date()),
         kpis: [
             { label: 'Malaria tests', value: fint(t.tests), band: 'N', sub: `${fmt(t.rdtShare)}% RDT` },
             { label: 'Positive tests', value: fint(t.pos), band: 'N', sub: `${fmt(t.positivity)}% positivity` },

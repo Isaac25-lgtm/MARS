@@ -18,6 +18,7 @@ export function DataQuality() {
     const p = eng.patients(u, CUR)
     const same = p ? eng.sameDayIn(u, CUR) : []
     const lastFull = M.length > 1 ? M[M.length - 2] : M[0]
+    const visitSource = ds.countsAsOf ? `visit analytics as of ${ds.countsAsOf}` : 'visit analytics can lag by days'
     const active = lastFull ? eng.activeFacilities(u, lastFull) : 0
     const blankRows = facs
         .map((f) => ({ f, t: eng.testing(f, CUR) }))
@@ -31,14 +32,14 @@ export function DataQuality() {
         <div className="page">
             <PageHead title="Data quality" lede="Problems that affect the figures, with the facility that can fix each one. Data quality improves as facilities clean their records." />
             <div className="kpis">
-                <Kpi label="Facilities using eRegisters" value={ds.countsFailed ? '—' : `${fint(active)} of ${fint(facs.length)}`} sub={lastFull ? `recorded visits in ${mshort(lastFull)}` : ''} />
+                <Kpi label="Facilities using eRegisters" value={ds.countsFailed ? '—' : `${fint(active)} of ${fint(facs.length)}`} sub={lastFull ? `activity in ${mshort(lastFull)} · ${visitSource}` : ''} />
                 <Kpi label="Tests with no result" value={fint(t.blankOld)} sub="older than 7 days" tone={t.blankOld ? 'B' : 'N'} />
                 <Kpi label="Same-day repeat visits" value={p ? fint(same.length) : '—'} sub="possible double entries" tone={same.length ? 'B' : 'N'} />
                 <Kpi label="People seen at more than one facility" value={p ? fint(p.multiFacility) : '—'} sub="with malaria tests in the period" tip="If this stays at zero while patients do move between facilities, staff are registering returning patients as new people, and MARS cannot follow them across facilities." />
                 <Kpi label="Impossible stock values" value={fint(ds.stockFailed ? null : stockBad.length)} sub="excluded from stock figures" tone={stockBad.length ? 'B' : 'N'} />
             </div>
             {showGrid && (
-                <Panel title="Facilities using eRegisters, by month" sub="dark = malaria tests recorded · light = visits but no malaria tests · empty = nothing recorded" name="eRegisters use by month">
+                <Panel title="Facilities using eRegisters, by month" sub="dark = malaria tests recorded · light = visits but no malaria tests · empty = no activity visible in the available data" name="eRegisters use by month">
                     <div className="hscroll">
                         <table className="mini-tbl usegrid">
                             <thead>
@@ -67,7 +68,7 @@ export function DataQuality() {
                             </tbody>
                         </table>
                     </div>
-                    <p className="note">A facility with nothing recorded is shown as "no data", never as zero malaria.</p>
+                    <p className="note">General visits come from analytics and may take days to appear. Malaria tests use live records where loaded and analytics elsewhere. An empty cell can reflect this delay.</p>
                 </Panel>
             )}
             <div className="grid3 g-two">

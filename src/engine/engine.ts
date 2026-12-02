@@ -41,6 +41,43 @@ export interface PatientSummary {
 type Tally = { tests: number; rdt: number; bs: number; pcr: number; pos: number; neg: number; posRdt: number; posBs: number; negRdt: number; negBs: number; ind: number; blank: number; blankOld: number; unmapped: number }
 const zero = (): Tally => ({ tests: 0, rdt: 0, bs: 0, pcr: 0, pos: 0, neg: 0, posRdt: 0, posBs: 0, negRdt: 0, negBs: 0, ind: 0, blank: 0, blankOld: 0, unmapped: 0 })
 
+export const visitKey = (parent: string | null | undefined, event: string) => parent?.trim() || 'test:' + event
+
+// The earliest positive test determines the encounter's date and facility everywhere.
+function positiveEncounter(key: string, positives: Test[], allMethods: Set<Test['m']>, medicines: Med[]): Encounter {
+    positives.sort((a, b) => a.d.localeCompare(b.d))
+    const first = positives[0]
+    return {
+        key, p: first.p, ou: first.ou, d: first.d, v: first.v,
+        methods: [...new Set(positives.map((t) => t.m))],
+        allMethods: [...allMethods],
+        species: positives.find((t) => t.sp)?.sp,
+        antimalarial: medicines.length > 0,
+        al: medicines.some((m) => isAL(m.code)),
+        meds: [...new Set(medicines.map((m) => medicineGroup(m.code)))],
+    }
+}
+
+// Buckets contain source positions. Preserve the original order and always return a fresh array
+// because consumers sort the result in place. Same-day issues can belong to several facilities.
+class FacilityMonthIndex<T> {
+    private buckets = new Map<string, number[]>()
+    constructor(private rows: T[]) {}
+    add(f: string, month: string, index: number) {
+        const key = f + '|' + month
+        const bucket = this.buckets.get(key)
+        if (bucket) bucket.push(index)
+        else this.buckets.set(key, [index])
+    }
+    select(facilities: string[], months: string[]): T[] {
+        const positions = new Set<number>()
+        for (const f of facilities) for (const m of months) {
+            for (const i of this.buckets.get(f + '|' + m) || []) positions.add(i)
+        }
+        return [...positions].sort((a, b) => a - b).map(i => this.rows[i])
+    }
+}
+
 export class Engine {
     readonly ds: Dataset
     readonly encounters: Encounter[] = []
@@ -52,10 +89,16 @@ export class Engine {
     private leafCache = new Map<string, string[]>()
     /** person -> facilities where they had malaria tests, with the month of each */
     private personFacs = new Map<string, { ou: string; m: string }[]>()
+    private encountersByMonth = new FacilityMonthIndex(this.encounters)
+    private repeatsByMonth = new FacilityMonthIndex(this.repeats)
+    private issuesByMonth = new FacilityMonthIndex(this.sameDay)
+    private medsByMonth: FacilityMonthIndex<Med>
+    private multiByFacility = new Map<string, Set<string>>()
     readonly medsByVisit = new Map<string, Med[]>()
 
     constructor(ds: Dataset) {
         this.ds = ds
+        this.medsByMonth = new FacilityMonthIndex(ds.meds)
         for (const id of ds.patientDistricts) for (const f of this.facilities(id)) this.patientFac.add(f)
         this.index()
     }
@@ -107,8 +150,12 @@ export class Engine {
     // ---------- indexing of patient records ----------
     private index(): void {
         const { tests, meds, today } = this.ds
-        for (const m of meds) if (m.v) this.medsByVisit.set(m.v, [...(this.medsByVisit.get(m.v) || []), m])
+        meds.forEach((m, i) => {
+            this.medsByMonth.add(m.ou, monthOf(m.d), i)
+            if (m.v) this.medsByVisit.set(m.v, [...(this.medsByVisit.get(m.v) || []), m])
+        })
         const byEnc = new Map<string, Test[]>()
+        const methodsByVisit = new Map<string, Set<Test['m']>>()
         const byPersonDay = new Map<string, Set<string>>()
         const dayFacs = new Map<string, Set<string>>()
         for (const t of tests) {
@@ -133,43 +180,61 @@ export class Engine {
                 x.blank++
                 if (daysBetween(t.d, today) > BLANK_GRACE_DAYS) x.blankOld++
             } else x.unmapped++
-            const visitKey = t.v || 'test:' + t.id
+            const visit = visitKey(t.v, t.id)
             const pd = t.p + '|' + t.d
-            byPersonDay.set(pd, (byPersonDay.get(pd) || new Set()).add(visitKey))
+            byPersonDay.set(pd, (byPersonDay.get(pd) || new Set()).add(visit))
             dayFacs.set(pd, (dayFacs.get(pd) || new Set()).add(t.ou))
-            this.personFacs.set(t.p, [...(this.personFacs.get(t.p) || []), { ou: t.ou, m: mo }])
-            if (t.r === 'pos') {
-                const k = t.p + '|' + visitKey
-                byEnc.set(k, [...(byEnc.get(k) || []), t])
+            const places = this.personFacs.get(t.p)
+            if (places) places.push({ ou: t.ou, m: mo })
+            else this.personFacs.set(t.p, [{ ou: t.ou, m: mo }])
+            const k = t.p + '|' + visit
+            const methods = methodsByVisit.get(k) || new Set<Test['m']>()
+            methodsByVisit.set(k, methods.add(t.m))
+            if (t.r !== 'pos') continue
+            const group = byEnc.get(k)
+            if (group) group.push(t)
+            else byEnc.set(k, [t])
+        }
+        for (const [person, visits] of this.personFacs) {
+            const facilities = new Set(visits.map(v => v.ou))
+            if (facilities.size <= 1) {
+                this.personFacs.delete(person)
+                continue
+            }
+            for (const facility of facilities) {
+                const people = this.multiByFacility.get(facility) || new Set<string>()
+                people.add(person)
+                this.multiByFacility.set(facility, people)
             }
         }
         for (const [k, ts] of byEnc) {
-            ts.sort((a, b) => a.d.localeCompare(b.d))
-            const v = ts[0].v
-            const ms = v ? this.medsByVisit.get(v) || [] : []
-            this.encounters.push({
-                key: k, p: ts[0].p, ou: ts[0].ou, d: ts[0].d, v,
-                methods: [...new Set(ts.map((t) => t.m))],
-                species: ts.find((t) => t.sp)?.sp,
-                antimalarial: ms.length > 0,
-                al: ms.some((m) => isAL(m.code)),
-                meds: [...new Set(ms.map((m) => medicineGroup(m.code)))],
-            })
+            const parent = ts[0].v
+            const encounter = positiveEncounter(k, ts, methodsByVisit.get(k)!, parent ? this.medsByVisit.get(parent) || [] : [])
+            this.encountersByMonth.add(encounter.ou, monthOf(encounter.d), this.encounters.length)
+            this.encounters.push(encounter)
         }
         const byPerson = new Map<string, Encounter[]>()
-        for (const e of this.encounters) byPerson.set(e.p, [...(byPerson.get(e.p) || []), e])
+        for (const e of this.encounters) {
+            const encounters = byPerson.get(e.p)
+            if (encounters) encounters.push(e)
+            else byPerson.set(e.p, [e])
+        }
         for (const [p, es] of byPerson) {
             es.sort((a, b) => a.d.localeCompare(b.d) || a.key.localeCompare(b.key))
             for (let i = 1; i < es.length; i++) {
                 const gap = daysBetween(es[i - 1].d, es[i].d)
-                if (gap >= REPEAT.min && gap <= REPEAT.max) this.repeats.push({ p, first: es[i - 1], second: es[i], gap })
+                if (gap >= REPEAT.min && gap <= REPEAT.max) {
+                    this.repeatsByMonth.add(es[i].ou, monthOf(es[i].d), this.repeats.length)
+                    this.repeats.push({ p, first: es[i - 1], second: es[i], gap })
+                }
             }
         }
         for (const [pd, visits] of byPersonDay) {
             if (visits.size < 2) continue
             const [p, d] = pd.split('|')
             const facs = [...(dayFacs.get(pd) || [])]
-            this.sameDay.push({ p, d, ou: facs[0], facilities: facs, visits: visits.size })
+            for (const f of facs) this.issuesByMonth.add(f, monthOf(d), this.sameDay.length)
+            this.sameDay.push({ p, d, ou: facs[0], facilities: facs, visits: visits.size, visitKeys: [...visits] })
         }
     }
 
@@ -212,37 +277,24 @@ export class Engine {
     }
 
     // ---------- patients (patient records only) ----------
-    private inScope(uid: string): (ou: string) => boolean {
-        const set = new Set(this.facilities(uid))
-        return (ou) => set.has(ou)
-    }
-    private inPeriod(per: Period): (d: string) => boolean {
-        const ms = new Set(per.months)
-        return (d) => ms.has(monthOf(d))
-    }
     encountersIn(uid: string, per: Period): Encounter[] {
-        const s = this.inScope(uid)
-        const t = this.inPeriod(per)
-        return this.encounters.filter((e) => s(e.ou) && t(e.d))
+        return this.encountersByMonth.select(this.facilities(uid), per.months)
     }
     repeatsIn(uid: string, per: Period): RepeatPair[] {
-        const s = this.inScope(uid)
-        const t = this.inPeriod(per)
-        return this.repeats.filter((r) => s(r.second.ou) && t(r.second.d))
+        return this.repeatsByMonth.select(this.facilities(uid), per.months)
     }
     sameDayIn(uid: string, per: Period): SameDayIssue[] {
-        const s = this.inScope(uid)
-        const t = this.inPeriod(per)
-        return this.sameDay.filter((x) => x.facilities.some(s) && t(x.d))
+        return this.issuesByMonth.select(this.facilities(uid), per.months)
     }
-    /** people with malaria tests at more than one facility in the period (shows whether patients are followed across facilities) */
     multiFacilityPeople(uid: string, per: Period): number {
-        const s = this.inScope(uid)
-        const ms = new Set(per.months)
+        const scope = new Set(this.facilities(uid))
+        const candidates = new Set<string>()
+        for (const f of scope) for (const person of this.multiByFacility.get(f) || []) candidates.add(person)
+        const months = new Set(per.months)
         let n = 0
-        for (const visits of this.personFacs.values()) {
-            const fs = new Set(visits.filter((v) => ms.has(v.m)).map((v) => v.ou))
-            if (fs.size > 1 && [...fs].some(s)) n++
+        for (const person of candidates) {
+            const visited = new Set(this.personFacs.get(person)!.filter(v => months.has(v.m)).map(v => v.ou))
+            if (visited.size > 1 && [...visited].some(f => scope.has(f))) n++
         }
         return n
     }
@@ -284,9 +336,7 @@ export class Engine {
 
     // ---------- treatment and stock ----------
     medsIn(uid: string, per: Period): Med[] {
-        const s = this.inScope(uid)
-        const t = this.inPeriod(per)
-        return this.ds.meds.filter((m) => s(m.ou) && t(m.d))
+        return this.medsByMonth.select(this.facilities(uid), per.months)
     }
     medicineMix(uid: string, per: Period): { label: string; n: number }[] {
         const c = new Map<string, number>()

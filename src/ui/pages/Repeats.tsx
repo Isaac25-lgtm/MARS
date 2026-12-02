@@ -94,7 +94,7 @@ export function Repeats() {
             </div>
             <Panel
                 title="Patients positive again"
-                sub={`${st.testFilter === 'all' ? fint(pairs.length) : `${fint(shownPairs.length)} of ${fint(pairs.length)}`} · newest first · open a journey to see every visit`}
+                sub={`${st.testFilter === 'all' ? fint(pairs.length) : `${fint(shownPairs.length)} of ${fint(pairs.length)}`} repeat pairs · newest first · open a journey to see every visit`}
                 name="Patients positive again"
                 extra={pairs.length > 0 ? <TestFilterSelect counts={filterCounts} /> : undefined}
             >

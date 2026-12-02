@@ -1,0 +1,67 @@
+// Exercise the standalone bundle. Every browser request is fulfilled locally or aborted.
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { resolve, sep } from 'node:path'
+import { chromium } from 'playwright-core'
+
+const origin = 'http://127.0.0.1:8787'
+const assets = resolve('build/app')
+const facility = { id: 'F0000000001', name: 'Synthetic facility', displayName: 'Synthetic facility', level: 6, path: '/F0000000001' }
+const grid = (names, rows = []) => ({ headers: names.map(name => ({ name })), rows })
+const browser = await chromium.launch({ channel: 'chrome' })
+try {
+    const context = await browser.newContext({ serviceWorkers: 'block', timezoneId: 'America/Los_Angeles' })
+    const page = await context.newPage()
+    page.setDefaultTimeout(15000)
+    const errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    await page.clock.setFixedTime(new Date('2026-07-31T21:05:00Z'))
+    await context.route('**/*', async route => {
+        const url = new URL(route.request().url())
+        if (url.origin !== origin || route.request().method() !== 'GET') return route.abort()
+        const path = url.pathname.replace(/^\/api\/\d+\//, '/api/')
+        if (path === '/') {
+            const html = (await readFile(resolve(assets, 'index.html'), 'utf8')).replace(/(<meta name="dhis2-base-url" content=")[^"]*/, '$1' + origin)
+            return route.fulfill({ contentType: 'text/html', body: html })
+        }
+        if (path === '/mars/config') return route.fulfill({ json: { identified: false } })
+        if (path === '/api/me') return route.fulfill({ json: { id: 'A0000000001', username: 'smoke', name: 'Smoke', displayName: 'Smoke',
+            authorities: [], settings: { keyUiLocale: 'en' }, organisationUnits: [], dataViewOrganisationUnits: [facility] } })
+        if (path === '/api/system/info') return route.fulfill({ json: { version: '2.43.3', contextPath: '' } })
+        if (path === '/api/userSettings') return route.fulfill({ json: { keyUiLocale: 'en' } })
+        if (path === '/api/organisationUnits') return route.fulfill({ json: { organisationUnits: [facility] } })
+        if (path.startsWith('/api/analytics/events/aggregate/')) {
+            const filters = url.searchParams.getAll('filter').flatMap(f => f.split(','))
+            const rdt = filters.some(f => f.endsWith(':EQ:Malaria Test RDT'))
+            const positive = filters.length === 1 || filters.some(f => f.endsWith(':EQ:Positive'))
+            return route.fulfill({ json: grid(['ou', 'pe', 'value'], !filters.length || (rdt && positive) ? [[facility.id, '202607', '2']] : []) })
+        }
+        if (path === '/api/analytics') return route.fulfill({ json: grid(['dx', 'ou', 'pe', 'value']) })
+        if (path.includes('menu/getModules')) return route.fulfill({ json: { modules: [] } })
+        if (path.startsWith('/api/')) return route.fulfill({ json: {} })
+        const file = resolve(assets, '.' + path)
+        if (!file.startsWith(assets + sep)) return route.abort()
+        try { return await route.fulfill({ path: file }) }
+        catch { return route.fulfill({ status: 404 }) }
+    })
+    await page.goto(origin)
+    await page.locator('.pagehead h2').filter({ hasText: 'Synthetic facility' }).waitFor()
+    assert.match(await page.locator('.kpi').filter({ hasText: 'Positive tests' }).first().innerText(), /\b2\b/)
+    await page.keyboard.press('Escape')
+    await page.locator('.ask-fab').click()
+    const input = page.getByRole('textbox', { name: 'Your question' })
+    await input.fill('Positivity in June 2026')
+    await input.press('Enter')
+    await page.locator('.ask-m.bot').filter({ hasText: 'no data for' }).waitFor()
+    await input.fill('Open testing last month')
+    await input.press('Enter')
+    await page.locator('.pagehead h2').filter({ hasText: /testing.*Jul 2026/i }).waitFor()
+    assert.doesNotMatch(await page.locator('.pagehead h2').innerText(), /all data/)
+    await page.getByRole('button', { name: 'Close', exact: true }).click()
+    await page.locator('#nav a[href="#/dq"]').click()
+    await page.getByText('General visits come from analytics', { exact: false }).waitFor()
+    assert.deepEqual(errors, [])
+    console.log('Synthetic browser passed summary counts, unavailable month and reporting-period navigation.')
+} finally {
+    await browser.close()
+}

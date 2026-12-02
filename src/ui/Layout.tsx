@@ -1,3 +1,4 @@
+import { reportingTime } from '../engine/periods'
 // Shell: sidebar, top bar (place and period), breadcrumbs, district loading bar, footer.
 import React, { useMemo, useState, type ReactNode } from 'react'
 import { wipeCache } from '../data/cache'
@@ -41,7 +42,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                 <br />
                 Source: eRegisters (live)
                 <br />
-                Loaded {loadedAt.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                Loaded {reportingTime(loadedAt)}
                 {ds.countsAsOf && (
                     <>
                         <br />
