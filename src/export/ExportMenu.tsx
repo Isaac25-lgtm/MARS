@@ -37,7 +37,7 @@ export function ExportMenu() {
             } else {
                 const { buildDocx } = await import('./docx')
                 const images: { title: string; png: ArrayBuffer; w: number; h: number }[] = []
-                const nodes = Array.from(document.querySelectorAll<HTMLElement>('main .panel')).filter((n) => n.querySelector('svg'))
+                const nodes = Array.from(document.querySelectorAll<HTMLElement>('main .panel:not([data-private-panel])')).filter((n) => n.querySelector('.pb svg'))
                 for (const n of nodes.slice(0, 10)) {
                     const title = (n.querySelector('h3')?.textContent || '').replace(/Details →/, '').trim()
                     const b = await nodeToPngBlob(n)
@@ -77,7 +77,7 @@ export function ExportMenu() {
                     {item('docx', 'Word report', 'W', '#2B579A', 'findings, tables and this page\'s charts')}
                     {item('pptx', 'PowerPoint presentation', 'P', '#C43E1C', 'editable slides with native tables and charts')}
                     {item('xlsx', 'Excel workbook', 'X', '#217346', 'formatted tables + README')}
-                    <div className="em-note">Patients appear only as anonymous IDs. Every panel also has its own ⬇ button to save it as a picture.</div>
+                    <div className="em-note">Patients appear only as anonymous IDs. Panels with a ⬇ button can be saved as pictures.</div>
                     {err && <div className="em-note" style={{ color: '#b3261e' }}>{err}</div>}
                 </div>
             )}

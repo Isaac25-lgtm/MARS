@@ -20,13 +20,13 @@ export function previousPeriod(M: string[], per: Period): Period | null {
 export interface UnitRow {
     id: string
     name: string
-    tests: number
-    pos: number
+    tests: number | null
+    pos: number | null
     positivity: number | null
     rdtShare: number | null
     suspected: number | null
     treatedPct: number | null
-    blankOld: number
+    blankOld: number | null
     sameDay: number | null
 }
 
@@ -52,9 +52,10 @@ export function findings(eng: Engine, uid: string, per: Period, M: string[]): st
     const place = eng.ds.units[uid]?.name || 'this area'
     const t = eng.testing(uid, per)
     const out: string[] = []
+    if (t.tests == null) return [`Malaria testing figures are unavailable for ${place} in ${per.label}.`]
     if (!t.tests) return [`No malaria tests are recorded in eRegisters for ${place} in ${per.label}.`]
     out.push(`${fint(t.tests)} malaria tests were recorded in ${place} in ${per.label}; ${fint(t.pos)} were positive (${fmt(t.positivity)}% of tests with a result).`)
-    out.push(`${fmt(t.rdtShare)}% of tests were RDTs and ${fmt(pct(t.bs, t.tests))}% were microscopy (B/s).`)
+    out.push(`${fmt(t.rdtShare)}% of tests were RDTs and ${fmt(pct(t.bs ?? 0, t.tests))}% were microscopy (B/s).`)
     const prev = previousPeriod(M, per)
     if (prev) {
         const q = eng.testing(uid, prev)
@@ -68,13 +69,38 @@ export function findings(eng: Engine, uid: string, per: Period, M: string[]): st
         out.push(`${fint(p.positivePatients)} people tested positive; ${fint(p.suspectedPatients)} of them (${fmt(p.suspectedPct)}%) tested positive again ${REPEAT.min}–${REPEAT.max} days after an earlier positive.`)
         const top = topFacilities(eng, uid, per, 3).filter((f) => f.id !== uid)
         if (top.length && p.suspectedPatients) out.push(`Most of these patients were seen at ${top.map((f) => `${f.name} (${fint(f.n)})`).join(', ')}.`)
-        if (p.treatedPct != null) out.push(`An antimalarial was recorded for ${fmt(p.treatedPct)}% of positive patients; artemether/lumefantrine for ${fmt(p.alPct)}%.`)
+        if (p.treatedPct != null) out.push(`An antimalarial was recorded for ${fmt(p.treatedPct)}% of positive visits; artemether/lumefantrine for ${fmt(p.alPct)}%.`)
         if (p.sameDay) out.push(`${fint(p.sameDay)} same-day repeat visits are flagged as possible double entries.`)
     } else {
         out.push(`Open a district to see patient-level findings (repeat positives, treatment and patient journeys).`)
     }
     if (t.blankOld) out.push(`${fint(t.blankOld)} malaria tests still have no result recorded more than 7 days later.`)
     const s = eng.stock(uid, per)
-    if (s.reporting) out.push(`${fint(s.out.al)} of ${fint(s.reporting)} facilities that reported stock had artemether/lumefantrine stock-out days; ${fint(s.out.rdt)} had RDT stock-out days.`)
+    if (s.reporters.al) out.push(`${fint(s.out.al)} of ${fint(s.reporters.al)} facilities with valid AL stock-out data reported artemether/lumefantrine stock-out days.`)
+    if (s.reporters.rdt) out.push(`${fint(s.out.rdt)} of ${fint(s.reporters.rdt)} facilities with valid RDT stock-out data reported RDT stock-out days.`)
+    return out
+}
+
+/** Line-list filter by the test that confirmed each positive (agreed 3 Dec 2026: microscopy clients are of most interest,
+ *  because an RDT can stay positive after cure). */
+export type TestFilter = 'all' | 'bs' | 'bsRepeat' | 'rdt'
+export const TEST_FILTERS: { id: TestFilter; label: string }[] = [
+    { id: 'all', label: 'All clients' },
+    { id: 'bs', label: 'Microscopy (B/s) clients' },
+    { id: 'bsRepeat', label: 'B/s at the repeat visit' },
+    { id: 'rdt', label: 'RDT only' },
+]
+type PairLike = { first: { methods: string[] }; second: { methods: string[] } }
+export const usesBs = (r: PairLike) => r.first.methods.includes('bs') || r.second.methods.includes('bs')
+export function matchesTest(r: PairLike, f: TestFilter): boolean {
+    if (f === 'bs') return usesBs(r)
+    if (f === 'bsRepeat') return r.second.methods.includes('bs')
+    if (f === 'rdt') return [...r.first.methods, ...r.second.methods].every((m) => m === 'rdt')
+    return true
+}
+/** Number of distinct clients (people) matching each filter. */
+export function testFilterCounts(pairs: (PairLike & { p: string })[]): Record<TestFilter, number> {
+    const out = {} as Record<TestFilter, number>
+    for (const f of TEST_FILTERS) out[f.id] = new Set(pairs.filter((r) => matchesTest(r, f.id)).map((r) => r.p)).size
     return out
 }

@@ -1,5 +1,6 @@
 // Shell: sidebar, top bar (place and period), breadcrumbs, district loading bar, footer.
 import React, { useMemo, useState, type ReactNode } from 'react'
+import { wipeCache } from '../data/cache'
 import { fint } from './format'
 import { NAV } from './icons'
 import { useStore, type Page } from './store'
@@ -64,7 +65,7 @@ export function SignOut() {
             onClick={async (e) => {
                 e.preventDefault()
                 try {
-                    const { wipeCache } = await import('../data/cache')
+                    try { localStorage.setItem('mars-session', crypto.randomUUID()) } catch { /* storage unavailable */ }
                     await wipeCache()
                     localStorage.removeItem('mars-shared')
                 } finally {
@@ -270,14 +271,14 @@ export function DistrictBar() {
 
 /** Shown in place of patient-level panels where no patient records are loaded for the selected place. */
 export function NeedsDistrict() {
-    const { scope, mode } = useStore()
+    const { eng, scope, mode, st } = useStore()
     return (
         <p className="muted">
             {!scope.patients
                 ? 'Your eRegisters account cannot open individual records, so patient-level analysis is not available.'
-                : mode === 'wide'
+                : mode === 'wide' && eng.patientCoverage(st.unit) !== 'all'
                   ? 'Choose a district, or a place inside one, to load its patient records. This takes about a minute the first time and seconds after that.'
-                  : 'Patient records are not available for this place.'}
+                  : 'Patient figures are unavailable for this place and period.'}
         </p>
     )
 }

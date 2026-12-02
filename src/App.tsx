@@ -1,6 +1,6 @@
 import { useDataEngine } from '@dhis2/app-runtime'
 import { lazy, Suspense, useEffect, useState } from 'react'
-import { indexedKV, PatientCache, sharedComputer } from './data/cache'
+import { indexedKV, PatientCache, sharedComputer, wipeCache } from './data/cache'
 import { loadDataset, loadUserScope, type LoadResult, type UserScope } from './data/loader'
 import { ExportMenu } from './export/ExportMenu'
 import { PhotoBackdrop } from './ui/Backdrop'
@@ -52,25 +52,40 @@ const App = () => {
     const [stage, setStage] = useState<Stage>({ kind: 'scope' })
     useEffect(() => {
         const ac = new AbortController()
+        const sessionChanged = (event: StorageEvent) => {
+            if (event.key !== 'mars-session') return
+            ac.abort()
+            setStage({ kind: 'error', message: 'The eRegisters session changed in another tab. Reload to continue.' })
+        }
+        window.addEventListener('storage', sessionChanged)
         ;(async () => {
             try {
                 const [scope, config] = await Promise.all([loadUserScope(engine as any, ac.signal), loadConfig()])
+                if (ac.signal.aborted) return
                 if (!scope.roots.length) {
                     setStage({ kind: 'error', message: 'Your eRegisters account is not assigned to any organisation unit for data analysis. Ask your eRegisters administrator to assign one.' })
                     return
                 }
-                const kv = sharedComputer() ? null : indexedKV()
+                const shared = sharedComputer()
+                const kv = shared ? null : indexedKV()
+                if (!kv) await wipeCache().catch(() => {})
                 const cache = kv ? new PatientCache(kv, `${location.host}|${scope.username}`) : null
                 if (cache) await cache.housekeeping().catch(() => {})
+                if (ac.signal.aborted) return
                 const name = scope.displayName || scope.username
                 setStage({ kind: 'data', done: 0, total: 1, label: 'Starting', name })
-                const data = await loadDataset(engine as any, scope, (done, total, label) => setStage({ kind: 'data', done, total, label, name }), ac.signal, { cache })
-                setStage({ kind: 'ready', scope, data, config, cache })
+                const data = await loadDataset(engine as any, scope, (done, total, label) => {
+                    if (!ac.signal.aborted) setStage({ kind: 'data', done, total, label, name })
+                }, ac.signal, { cache })
+                if (!ac.signal.aborted) setStage({ kind: 'ready', scope, data, config, cache })
             } catch (e: any) {
                 if (!ac.signal.aborted) setStage({ kind: 'error', message: e?.message || 'eRegisters could not be reached.' })
             }
         })()
-        return () => ac.abort()
+        return () => {
+            ac.abort()
+            window.removeEventListener('storage', sessionChanged)
+        }
     }, [engine])
     if (stage.kind === 'error')
         return (

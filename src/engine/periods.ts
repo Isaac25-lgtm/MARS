@@ -21,9 +21,14 @@ export function monthRange(from: string, to: string): string[] {
     return out
 }
 
-/** Months from July 2026 to the current month (the current month is partial). */
+/** MARS reports in Uganda time (East Africa Time, UTC+3, no daylight saving): the reporting day and month do not depend
+ *  on the browser's time zone, and the browser and the loader always agree on "today". */
+export const KAMPALA_OFFSET_MS = 3 * 3600000
+export const kampalaDay = (now = new Date()): string => new Date(now.getTime() + KAMPALA_OFFSET_MS).toISOString().slice(0, 10)
+
+/** Months from July 2026 to the current month in Uganda time (the current month is partial). */
 export function dataMonths(today = new Date()): string[] {
-    const cur = `${today.getFullYear()}${String(today.getMonth() + 1).padStart(2, '0')}`
+    const cur = kampalaDay(today).slice(0, 4) + kampalaDay(today).slice(5, 7)
     return cur < FIRST_MONTH ? [] : monthRange(FIRST_MONTH, cur)
 }
 
@@ -62,7 +67,8 @@ export function buildPeriods(M: string[], currentMonth = M[M.length - 1]): Perio
 
 export function customPeriod(M: string[], from: string, to: string): Period {
     const ms = M.filter((x) => x >= from && x <= to)
-    return { id: `custom:${from}:${to}`, label: ms.length ? `${mlab(ms[0])} – ${mlab(ms[ms.length - 1])}` : 'No data', months: ms }
+    const partial = ms.length > 0 && ms[ms.length - 1] === M[M.length - 1]
+    return { id: `custom:${from}:${to}`, label: ms.length ? `${mlab(ms[0])} – ${mlab(ms[ms.length - 1])}${partial ? ' (to date)' : ''}` : 'No data', months: ms, partial }
 }
 
 /** Whole days between two YYYY-MM-DD dates (b - a). */

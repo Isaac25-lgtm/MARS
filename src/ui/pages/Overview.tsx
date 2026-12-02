@@ -24,7 +24,7 @@ export function Overview() {
                 <Kpi label="People who tested positive" value={p ? fint(p.positivePatients) : '—'} sub={p ? `${fint(p.encounters)} positive visits` : 'open a district'} page="journeys" />
                 <Kpi label="Positive again within 7–28 days" value={p ? fint(p.suspectedPatients) : '—'} sub={p ? `${fmt(p.suspectedPct)}% of people who tested positive` : 'open a district'} page="repeats" tip={SUSPECTED_DEF} />
                 <Kpi label="Antimalarial recorded" value={p?.treatedPct != null ? `${fmt(p.treatedPct)}%` : '—'} sub={p ? `of positive visits · AL ${fmt(p.alPct)}%` : 'open a district'} page="treatment" />
-                <Kpi label="AL stock-outs" value={s.reporting ? fint(s.out.al) : '—'} sub={s.reporting ? `of ${fint(s.reporting)} facilities reporting stock` : 'no stock reports'} page="treatment" />
+                <Kpi label="AL stock-outs" value={s.reporters.al ? fint(s.out.al) : '—'} sub={s.reporters.al ? `of ${fint(s.reporters.al)} facilities with valid AL data` : 'AL stock-out figures unavailable'} page="treatment" />
             </div>
             <SourceNote source={t.source} />
             <div className="grid3">

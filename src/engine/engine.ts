@@ -17,21 +17,7 @@ export const BLANK_GRACE_DAYS = 7
 export const r1 = (v: number): number => Math.round(v * 10 + (v >= 0 ? 1e-9 : -1e-9)) / 10
 export const pct = (a: number, b: number): number | null => (b > 0 ? r1((100 * a) / b) : null)
 
-export interface TestSummary {
-    tests: number
-    rdt: number
-    bs: number
-    pcr: number
-    pos: number
-    neg: number
-    posRdt: number
-    posBs: number
-    negRdt: number
-    negBs: number
-    ind: number
-    blank: number
-    blankOld: number
-    unmapped: number
+export type TestSummary = { [K in keyof Tally]: number | null } & {
     positivity: number | null
     rdtShare: number | null
     /** where the figures come from: patient records (live), server counts (as of the last eRegisters analytics run), or both */
@@ -64,19 +50,13 @@ export class Engine {
     private tally = new Map<string, Map<string, Tally>>()
     private patientFac = new Set<string>()
     private leafCache = new Map<string, string[]>()
-    private facDistrict = new Map<string, string>()
     /** person -> facilities where they had malaria tests, with the month of each */
     private personFacs = new Map<string, { ou: string; m: string }[]>()
     readonly medsByVisit = new Map<string, Med[]>()
 
     constructor(ds: Dataset) {
         this.ds = ds
-        for (const u of Object.values(ds.units)) if (u.level === 6) {
-            const d = this.ancestorAt(u.id, 3)
-            if (d) this.facDistrict.set(u.id, d)
-        }
-        const loaded = new Set(ds.patientDistricts)
-        for (const [f, d] of this.facDistrict) if (loaded.has(d)) this.patientFac.add(f)
+        for (const id of ds.patientDistricts) for (const f of this.facilities(id)) this.patientFac.add(f)
         this.index()
     }
 
@@ -87,6 +67,16 @@ export class Engine {
         return u && u.level === level ? u.id : null
     }
     districtOf = (id: string): string | null => (this.ds.units[id]?.level === 3 ? id : this.ancestorAt(id, 3))
+    patientScopeOf = (id: string): string | null => {
+        const district = this.districtOf(id)
+        if (district) return district
+        let u = this.ds.units[id]
+        while (u) {
+            if (this.ds.patientRoots?.includes(u.id)) return u.id
+            u = this.ds.units[u.parent || '']
+        }
+        return null
+    }
     /** health facilities under a unit (the unit itself if it is a facility) */
     facilities = (uid: string): string[] => {
         const hit = this.leafCache.get(uid)
@@ -189,32 +179,35 @@ export class Engine {
         let fromRecords = 0
         let fromServer = 0
         const c = this.ds.counts
-        for (const f of this.facilities(uid)) {
+        const fs = this.facilities(uid)
+        const allRecords = fs.length > 0 && fs.every((f) => this.patientFac.has(f))
+        const match = ['tests', 'rdt', 'bs', 'pcr', 'pos', 'neg', 'posRdt', 'negRdt', 'posBs', 'negBs'] as const
+        for (const f of fs) {
             if (this.patientFac.has(f)) {
                 const fm = this.tally.get(f)
                 for (const m of per.months) {
                     const t = fm?.get(m)
-                    if (!t) continue
-                    for (const k of Object.keys(x) as (keyof Tally)[]) x[k] += t[k]
-                    fromRecords += t.tests
+                    if (t) for (const k of Object.keys(x) as (keyof Tally)[]) x[k] += t[k]
+                    if (t || c.visits[f]?.[m]) fromRecords++
                 }
             } else {
                 for (const m of per.months) {
-                    const tests = c.tests[f]?.[m] || 0
-                    x.tests += tests
-                    x.rdt += c.rdt[f]?.[m] || 0
-                    x.bs += c.bs[f]?.[m] || 0
-                    x.pos += c.pos[f]?.[m] || 0
-                    x.neg += c.neg[f]?.[m] || 0
-                    fromServer += tests
+                    if (c.tests[f]?.[m] != null || c.visits[f]?.[m]) fromServer++
+                    for (const key of match) x[key] += c[key]?.[f]?.[m] ?? 0
                 }
             }
         }
+        const available = (fromRecords > 0 || fromServer > 0) && (!this.ds.countsFailed || allRecords)
+        const count = (key: keyof Tally, known = true) => available && known ? x[key] : null
         return {
-            ...x,
-            positivity: pct(x.pos, x.pos + x.neg),
-            rdtShare: pct(x.rdt, x.tests),
-            source: fromRecords && fromServer ? 'mixed' : fromRecords ? 'records' : fromServer ? 'server' : this.patientCoverage(uid) === 'none' ? 'server' : 'records',
+            tests: count('tests'), rdt: count('rdt'), bs: count('bs'), pcr: count('pcr', allRecords || !!c.pcr),
+            pos: count('pos'), neg: count('neg'),
+            posRdt: count('posRdt', allRecords || !!c.posRdt), negRdt: count('negRdt', allRecords || !!c.negRdt),
+            posBs: count('posBs', allRecords || !!c.posBs), negBs: count('negBs', allRecords || !!c.negBs),
+            ind: count('ind', allRecords), blank: count('blank', allRecords), blankOld: count('blankOld', allRecords), unmapped: count('unmapped', allRecords),
+            positivity: available ? pct(x.pos, x.pos + x.neg) : null,
+            rdtShare: available ? pct(x.rdt, x.tests) : null,
+            source: !available ? 'none' : fromRecords && fromServer ? 'mixed' : fromRecords ? 'records' : 'server',
         }
     }
 
@@ -254,7 +247,9 @@ export class Engine {
         return n
     }
     patients(uid: string, per: Period): PatientSummary | null {
-        if (this.patientCoverage(uid) === 'none') return null
+        if (this.patientCoverage(uid) !== 'all') return null
+        const observed = this.facilities(uid).some((f) => per.months.some((m) => this.tally.get(f)?.has(m) || this.ds.counts.visits[f]?.[m]))
+        if (!observed) return null
         const enc = this.encountersIn(uid, per)
         const people = new Set(enc.map((e) => e.p))
         const rep = this.repeatsIn(uid, per)
@@ -304,29 +299,36 @@ export class Engine {
         const both = ms.filter((m) => m.qty != null && m.qtyRx != null)
         return { both: both.length, less: both.filter((m) => (m.qty as number) < (m.qtyRx as number)).length, all: ms.length }
     }
-    stock(uid: string, per: Period): { reporting: number; facilities: number; out: Record<'al' | 'art' | 'rdt', number>; daysOut: Record<'al' | 'art' | 'rdt', number> } {
+    stock(uid: string, per: Period) {
         const fs = this.facilities(uid)
         const out = { al: 0, art: 0, rdt: 0 }
         const daysOut = { al: 0, art: 0, rdt: 0 }
+        const reporters = { al: 0, art: 0, rdt: 0 }
         let reporting = 0
         for (const f of fs) {
             let rep = false
             const hit = { al: false, art: false, rdt: false }
+            const valid = { al: false, art: false, rdt: false }
             for (const m of per.months) {
                 const v = this.ds.stock[f]?.[m]
                 if (!v) continue
                 rep = true
                 for (const k of ['al', 'art', 'rdt'] as const) {
                     const d = v[`${k}_out` as StockKey]
-                    if (d != null && d > 0) {
+                    if (d == null) continue
+                    valid[k] = true
+                    if (d > 0) {
                         hit[k] = true
                         daysOut[k] += d
                     }
                 }
             }
             if (rep) reporting++
-            for (const k of ['al', 'art', 'rdt'] as const) if (hit[k]) out[k]++
+            for (const k of ['al', 'art', 'rdt'] as const) {
+                if (valid[k]) reporters[k]++
+                if (hit[k]) out[k]++
+            }
         }
-        return { reporting, facilities: fs.length, out, daysOut }
+        return { reporting, reporters, facilities: fs.length, out, daysOut }
     }
 }

@@ -21,8 +21,8 @@ export function DataQuality() {
     const active = lastFull ? eng.activeFacilities(u, lastFull) : 0
     const blankRows = facs
         .map((f) => ({ f, t: eng.testing(f, CUR) }))
-        .filter((x) => x.t.blankOld > 0)
-        .sort((a, b) => b.t.blankOld - a.t.blankOld)
+        .filter((x) => (x.t.blankOld ?? 0) > 0)
+        .sort((a, b) => (b.t.blankOld ?? 0) - (a.t.blankOld ?? 0))
     const sameByFac = new Map<string, number>()
     for (const x of same) sameByFac.set(x.ou, (sameByFac.get(x.ou) || 0) + 1)
     const stockBad = ds.stockIssues.filter((x) => facs.includes(x.ou) && CUR.months.includes(x.m))
@@ -31,11 +31,11 @@ export function DataQuality() {
         <div className="page">
             <PageHead title="Data quality" lede="Problems that affect the figures, with the facility that can fix each one. Data quality improves as facilities clean their records." />
             <div className="kpis">
-                <Kpi label="Facilities using eRegisters" value={`${fint(active)} of ${fint(facs.length)}`} sub={lastFull ? `recorded visits in ${mshort(lastFull)}` : ''} />
+                <Kpi label="Facilities using eRegisters" value={ds.countsFailed ? '—' : `${fint(active)} of ${fint(facs.length)}`} sub={lastFull ? `recorded visits in ${mshort(lastFull)}` : ''} />
                 <Kpi label="Tests with no result" value={fint(t.blankOld)} sub="older than 7 days" tone={t.blankOld ? 'B' : 'N'} />
                 <Kpi label="Same-day repeat visits" value={p ? fint(same.length) : '—'} sub="possible double entries" tone={same.length ? 'B' : 'N'} />
                 <Kpi label="People seen at more than one facility" value={p ? fint(p.multiFacility) : '—'} sub="with malaria tests in the period" tip="If this stays at zero while patients do move between facilities, staff are registering returning patients as new people, and MARS cannot follow them across facilities." />
-                <Kpi label="Impossible stock values" value={fint(stockBad.length)} sub="excluded from stock figures" tone={stockBad.length ? 'B' : 'N'} />
+                <Kpi label="Impossible stock values" value={fint(ds.stockFailed ? null : stockBad.length)} sub="excluded from stock figures" tone={stockBad.length ? 'B' : 'N'} />
             </div>
             {showGrid && (
                 <Panel title="Facilities using eRegisters, by month" sub="dark = malaria tests recorded · light = visits but no malaria tests · empty = nothing recorded" name="eRegisters use by month">
@@ -60,7 +60,7 @@ export function DataQuality() {
                                             </td>
                                             {M.map((m) => {
                                                 const s = eng.status(f, m)
-                                                return <td key={m} className={`use-${s}`} title={s === 'active' ? 'malaria tests recorded' : s === 'no-tests' ? 'visits, no malaria tests' : 'nothing recorded'} />
+                                                return <td key={m} className={`use-${s}`} title={s === 'active' ? 'malaria tests recorded' : s === 'no-tests' ? 'visits, no malaria tests' : ds.countsFailed ? 'summary counts unavailable' : 'no data'} />
                                             })}
                                         </tr>
                                     ))}
@@ -75,7 +75,7 @@ export function DataQuality() {
                     {blankRows.length ? (
                         <DataTable head={['Health facility', 'Tests with no result', 'All malaria tests']} num={[1, 2]} rows={blankRows.map((x) => [<span className="click" onClick={() => select(x.f)}>{ds.units[x.f].name}</span>, x.t.blankOld, x.t.tests])} />
                     ) : (
-                        <p className="muted">None in this place and period.</p>
+                        <p className="muted">{t.blankOld == null ? 'A complete count is unavailable for this place and period.' : 'None in this place and period.'}</p>
                     )}
                 </Panel>
                 <Panel title="Same-day repeat visits" sub="one patient, two or more separate visits with malaria tests on the same day" name="Same-day repeat visits">
@@ -115,7 +115,7 @@ export function DataQuality() {
                         rows={CUR.months.map((m) => {
                             const rec = eng.testing(u, { id: m, label: m, months: [m] }).pos
                             const h = facs.reduce((a, f) => a + (ds.hmis105[f]?.[m] || 0), 0)
-                            return [mshort(m), rec, h || '—', h ? `${Math.round((1000 * rec) / h) / 10}%` : '—']
+                            return [mshort(m), rec, h || '—', h && rec != null ? `${Math.round((1000 * rec) / h) / 10}%` : '—']
                         })}
                     />
                     <p className="note">HMIS 105 comes from eRegisters analytics, which may lag by some days. A large gap points to a recording problem at a facility.</p>

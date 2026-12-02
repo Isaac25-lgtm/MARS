@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { DE, MALARIA_TESTS, PROGRAM, STAGES, STOCK } from '../src/config/eregisters'
 import { memoryKV, PatientCache } from '../src/data/cache'
 import { loadDistrictRecords, pullEvents, type DataEngineLike } from '../src/data/loader'
 
@@ -71,10 +72,11 @@ describe('gateway (worker.js)', async () => {
     afterEach(() => vi.unstubAllGlobals())
     const upstreamOk = () => vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } })))
     const call = (path: string, method = 'GET', e = env()) => worker.fetch(new Request('https://mars.example' + path, { method, body: method === 'GET' ? undefined : '{}' }), e)
+    const events = new URLSearchParams({ program: PROGRAM, orgUnit: 'AbCdEfGhIjK', orgUnitMode: 'DESCENDANTS', programStage: STAGES.lab, filter: `${DE.testType}:in:${Object.keys(MALARIA_TESTS).join(';')}`, fields: 'event' })
 
     it('reads that MARS uses are forwarded', async () => {
         upstreamOk()
-        for (const p of ['/api/tracker/events?program=x&fields=event', '/api/analytics/events/aggregate/ueBhWkWll5v', '/api/organisationUnits', '/api/me', '/api/options']) expect((await call(p)).status).toBe(200)
+        for (const p of [`/api/tracker/events?${events}`, '/api/organisationUnits', '/api/me', '/api/options']) expect((await call(p)).status).toBe(200)
     })
     it('person records (names) are refused unless identified display is on', async () => {
         upstreamOk()
@@ -83,26 +85,64 @@ describe('gateway (worker.js)', async () => {
     })
     it('events cannot be expanded into person details', async () => {
         upstreamOk()
-        expect((await call('/api/tracker/events?fields=event,attributes')).status).toBe(403)
-        expect((await call('/api/tracker/events?fields=relationships')).status).toBe(403)
+        for (const fields of ['event,attributes', 'relationships']) {
+            const query = new URLSearchParams(events)
+            query.set('fields', fields)
+            expect((await call(`/api/tracker/events?${query}`)).status).toBe(403)
+        }
     })
     it('line-level analytics (which can carry names) is refused; aggregate analytics is allowed', async () => {
         upstreamOk()
         for (const p of ['/api/analytics/events/query/ueBhWkWll5v?dimension=KSq9EyZ8ZFi', '/api/43/analytics/enrollments/query/ueBhWkWll5v', '/api/analytics/trackedEntities/query/QG9qZrGHLzV', '/api/analytics/rawData.json'])
             expect((await call(p)).status).toBe(403)
-        expect((await call('/api/analytics?dimension=dx:x')).status).toBe(200)
-        expect((await call('/api/43/analytics/events/aggregate/ueBhWkWll5v?stage=x')).status).toBe(200)
+        const dimensions = 'dimension=ou:AbCdEfGhIjK;LEVEL-6&dimension=pe:202607'
+        expect((await call(`/api/analytics?dimension=dx:${STOCK.al.daysOut}&${dimensions}`)).status).toBe(200)
+        expect((await call(`/api/43/analytics/events/aggregate/${PROGRAM}?stage=${STAGES.visit}&${dimensions}`)).status).toBe(200)
     })
     it('events cannot be widened with wildcard field selections', async () => {
         upstreamOk()
-        for (const f of ['*', ':all', ':owner', 'event,trackedEntity[*]']) expect((await call('/api/tracker/events?fields=' + encodeURIComponent(f))).status).toBe(403)
+        for (const fields of ['*', ':all', ':owner', 'event,trackedEntity[*]']) {
+            const query = new URLSearchParams(events)
+            query.set('fields', fields)
+            expect((await call(`/api/tracker/events?${query}`)).status).toBe(403)
+        }
     })
     it('every write except sign-in is blocked', async () => {
         upstreamOk()
-        for (const [p, m] of [['/api/tracker', 'POST'], ['/api/dataValueSets', 'POST'], ['/api/tracker/events', 'PUT'], ['/api/users', 'DELETE']]) expect((await call(p, m)).status).toBe(403)
+        for (const [p, m] of [['/api/tracker', 'POST'], ['/api/dataValueSets', 'POST'], ['/api/tracker/events', 'PUT'], ['/api/users', 'DELETE'], ['/api/auth/login', 'OPTIONS']]) expect((await call(p, m)).status).toBe(403)
         expect((await call('/api/auth/login', 'POST')).status).toBe(200)
     })
     it('the config endpoint reports the switches', async () => {
         expect(await (await call('/mars/config')).json()).toEqual({ identified: false, hmisCheck: false })
+    })
+    it('limits the aggregate route to MARS reporting dimensions and exact count filters', async () => {
+        upstreamOk()
+        const prefix = '/api/43/analytics/events/aggregate/ueBhWkWll5v?stage=zKGWob5AZKP&dimension=ou:AbCdEfGhIjK;LEVEL-6&dimension=pe:202607'
+        const type = `${STAGES.lab}.${DE.testType}:EQ:Malaria Test RDT`
+        const ok = (...filters: string[]) => prefix + filters.map((f) => '&filter=' + encodeURIComponent(f)).join('')
+        expect((await call(ok(type))).status).toBe(200)
+        for (const r of ['EQ:Positive', 'LIKE:Positive –', 'EQ:Negative']) expect((await call(ok(type, `${STAGES.lab}.${DE.result}:${r}`))).status).toBe(200)
+        // the App Platform joins array parameters with commas
+        expect((await call(prefix + '&filter=' + encodeURIComponent(`${type},${STAGES.lab}.${DE.result}:EQ:Positive`))).status).toBe(200)
+        // grouping by option-set fields (crashes DHIS2 2.43.3) and person attributes are refused
+        expect((await call(prefix + '&dimension=' + encodeURIComponent(`${STAGES.lab}.${DE.result}`))).status).toBe(403)
+        expect((await call(prefix + '&dimension=KSq9EyZ8ZFi')).status).toBe(403)
+        // any other filter value, a filter on another stage, or a result filter without a test type is refused
+        expect((await call(ok(type, `${STAGES.lab}.${DE.result}:LIKE:a`))).status).toBe(403)
+        expect((await call(ok('KSq9EyZ8ZFi:LIKE:a'))).status).toBe(403)
+        expect((await call(ok(`${STAGES.lab}.${DE.result}:EQ:Positive`))).status).toBe(403)
+        expect((await call(prefix.replace('zKGWob5AZKP', STAGES.visit) + '&filter=' + encodeURIComponent(type))).status).toBe(403)
+        expect((await call(prefix + '&dimension=unsupportedDimension')).status).toBe(403)
+        expect((await call(prefix + '&unexpectedParameter=value')).status).toBe(403)
+    })
+    it('does not send caller text to an external provider', async () => {
+        upstreamOk()
+        const e = env({ DEEPSEEK_API_KEY: 'synthetic-key', DEEPSEEK_MODEL: 'synthetic-model' })
+        expect(await (await call('/ai/status', 'GET', e)).json()).toEqual({ enabled: false })
+        const response = await worker.fetch(new Request('https://mars.example/ai/ask', {
+            method: 'POST', headers: { cookie: 'JSESSIONID=synthetic' }, body: JSON.stringify({ question: 'Synthetic Person' }),
+        }), e)
+        expect(response.status).toBe(503)
+        expect(fetch).not.toHaveBeenCalled()
     })
 })

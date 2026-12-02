@@ -45,8 +45,13 @@ export interface ServerCounts {
     tests: CountTable
     rdt: CountTable
     bs: CountTable
+    pcr?: CountTable
     pos: CountTable
     neg: CountTable
+    posRdt?: CountTable
+    negRdt?: CountTable
+    posBs?: CountTable
+    negBs?: CountTable
     visits: CountTable
 }
 
@@ -57,16 +62,21 @@ export interface Dataset {
     months: string[]
     units: Record<string, OrgUnit>
     root: string
-    /** districts whose patient-level records are loaded */
+    /** Districts or narrower account roots whose patient-level records are loaded. */
     patientDistricts: string[]
+    /** Narrower organisation-unit roots eligible for on-demand loading. */
+    patientRoots?: string[]
     tests: Test[]
     meds: Med[]
     /** server-side counts (eRegisters event analytics) for facilities without patient-level records */
     counts: ServerCounts
+    /** The summary query failed, so scopes depending on it cannot publish complete totals. */
+    countsFailed?: boolean
     /** date of the last eRegisters analytics run, which server counts reflect */
     countsAsOf: string | null
     /** HMIS 105 stock values: facility -> month -> key -> value; absent = not reported */
     stock: Record<string, Record<string, Partial<Record<StockKey, number>>>>
+    stockFailed?: boolean
     /** stock values excluded as impossible (e.g. more days out of stock than days in the month) */
     stockIssues: { ou: string; m: string; key: StockKey; value: number }[]
     /** HMIS 105 EP01c confirmed malaria (facility -> month), for the optional comparison panel */

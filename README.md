@@ -67,7 +67,7 @@ flowchart LR
 |---|---|
 | Application | DHIS2 App Platform, React 18, TypeScript |
 | Gateway and hosting | Cloudflare Worker (`deploy/cloudflare/worker.js`): serves the app, forwards only the reads MARS uses, refuses every write except sign-in. Can also be installed inside eRegisters (`build/bundle/mars-*.zip`). |
-| Ask MARS (optional) | DeepSeek through the gateway (secret `DEEPSEEK_API_KEY`). Only verified aggregate facts are sent; numbers it writes itself, and any claim of resistance or treatment failure, are rejected. Without the key, Ask MARS answers from the dashboard's own figures. |
+| Ask MARS | Answers common questions directly from dashboard figures in the browser. The gateway keeps external AI disabled pending server-side verification of aggregate inputs. |
 | Validation | Python reference calculation (`validation/mars_reference.py`) and golden tests |
 
 ### Switches (Cloudflare variables, `wrangler.jsonc`)
@@ -105,7 +105,7 @@ src/
   engine/      calculation engine and periods (pure, tested)
   ui/          shell, pages, maps, Ask MARS, findings
   export/      report model and Word / PowerPoint / Excel writers
-  ai/          AI client and the checks on AI text
+  ai/          checks for fact references and generated text
 deploy/        hosted build: read-only gateway and sign-in page
 validation/    Python reference calculation
 test/          unit, golden (synthetic data only), loader, gateway, live (opt-in)

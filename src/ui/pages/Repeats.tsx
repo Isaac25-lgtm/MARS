@@ -3,9 +3,9 @@ import { anonId } from '../../data/transform'
 import { REPEAT } from '../../engine/engine'
 import { dayLabel } from '../../engine/periods'
 import { CountBars, DataTable } from '../charts'
-import { Caution, Kpi, PageHead } from '../common'
+import { Caution, Kpi, PageHead, TestFilterSelect } from '../common'
 import { fint, fmt } from '../format'
-import { SUSPECTED_DEF } from '../insights'
+import { matchesTest, SUSPECTED_DEF, TEST_FILTERS, testFilterCounts } from '../insights'
 import { NeedsDistrict, Panel } from '../Layout'
 import { useStore } from '../store'
 
@@ -41,7 +41,10 @@ export function Repeats() {
         .map((id) => ({ id, p: eng.patients(id, CUR) }))
         .filter((x) => x.p && (x.p.positivePatients > 0 || x.p.suspectedPatients > 0))
         .sort((a, b) => (b.p!.suspectedPatients - a.p!.suspectedPatients) || (b.p!.positivePatients - a.p!.positivePatients))
-    const list = showAll ? pairs : pairs.slice(0, 40)
+    const filterCounts = testFilterCounts(pairs)
+    const shownPairs = pairs.filter((r) => matchesTest(r, st.testFilter))
+    const filterLabel = TEST_FILTERS.find((f) => f.id === st.testFilter)?.label || ''
+    const list = showAll ? shownPairs : shownPairs.slice(0, 40)
     return (
         <div className="page">
             <PageHead title="Positive again" lede={<>{SUSPECTED_DEF}. Each patient is counted where and when the second positive test happened.</>}>
@@ -89,9 +92,16 @@ export function Repeats() {
                     )}
                 </Panel>
             </div>
-            <Panel title="Patients positive again" sub={`${fint(pairs.length)} · newest first · open a journey to see every visit`} name="Patients positive again">
+            <Panel
+                title="Patients positive again"
+                sub={`${st.testFilter === 'all' ? fint(pairs.length) : `${fint(shownPairs.length)} of ${fint(pairs.length)}`} · newest first · open a journey to see every visit`}
+                name="Patients positive again"
+                extra={pairs.length > 0 ? <TestFilterSelect counts={filterCounts} /> : undefined}
+            >
                 {pairs.length === 0 ? (
                     <p className="muted">No patient tested positive again within {REPEAT.min}–{REPEAT.max} days in this place and period.</p>
+                ) : shownPairs.length === 0 ? (
+                    <p className="muted">No {filterLabel.toLowerCase()} among the patients positive again in this place and period.</p>
                 ) : (
                     <>
                         <DataTable
@@ -110,9 +120,9 @@ export function Repeats() {
                                 </button>,
                             ])}
                         />
-                        {pairs.length > 40 && (
+                        {shownPairs.length > 40 && (
                             <button type="button" className="more-btn ghost" onClick={() => setShowAll(!showAll)}>
-                                {showAll ? 'Show the newest 40' : `Show all ${fint(pairs.length)}`}
+                                {showAll ? 'Show the newest 40' : `Show all ${fint(shownPairs.length)}`}
                             </button>
                         )}
                     </>

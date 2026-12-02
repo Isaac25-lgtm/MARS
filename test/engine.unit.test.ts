@@ -90,3 +90,24 @@ describe('summary counts and facility status', () => {
         expect(E.patients('D', ALL)!.multiFacility).toBe(1)
     })
 })
+
+describe('line-list filter by test type (B/s or RDT)', async () => {
+    const { matchesTest, testFilterCounts } = await import('../src/ui/insights')
+    const E = new Engine(makeDataset(UNITS, [
+        // A: RDT then RDT
+        test('A', '2026-07-01', 'pos'), test('A', '2026-07-15', 'pos'),
+        // B: RDT then slide at the repeat
+        test('B', '2026-07-01', 'pos'), test('B', '2026-07-15', 'pos', { m: 'bs' }),
+        // C: slide first, RDT at the repeat
+        test('C', '2026-07-01', 'pos', { m: 'bs' }), test('C', '2026-07-15', 'pos'),
+    ]))
+    const pairs = E.repeatsIn('D', ALL)
+    const who = (f: 'all' | 'bs' | 'bsRepeat' | 'rdt') => pairs.filter((r) => matchesTest(r, f)).map((r) => r.p).sort()
+    it('sieves clients by the test that confirmed each positive', () => {
+        expect(who('all')).toEqual(['A', 'B', 'C'])
+        expect(who('bs')).toEqual(['B', 'C'])
+        expect(who('bsRepeat')).toEqual(['B'])
+        expect(who('rdt')).toEqual(['A'])
+        expect(testFilterCounts(pairs)).toEqual({ all: 3, bs: 2, bsRepeat: 1, rdt: 1 })
+    })
+})

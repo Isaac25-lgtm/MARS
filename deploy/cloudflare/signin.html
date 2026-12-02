@@ -173,7 +173,17 @@ footer{color:#9fbcb3;font-size:12px;text-align:center;padding:16px}
       .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, status: r.status, j: j }; }); })
       .then(function (x) {
         var st = (x.j && x.j.loginStatus) || '';
-        if (x.ok && st === 'SUCCESS') { say('Signed in. Opening MARS…', 'info'); try { if (document.getElementById('shared').checked) localStorage.setItem('mars-shared', '1'); else localStorage.removeItem('mars-shared'); } catch (e) {} remember(body.username, body.password).then(function () { location.replace('/'); }); return; }
+        if (x.ok && st === 'SUCCESS') {
+          say('Signed in. Opening MARS…', 'info');
+          var shared = document.getElementById('shared').checked;
+          try {
+            if (shared) localStorage.setItem('mars-shared', '1'); else localStorage.removeItem('mars-shared');
+            localStorage.setItem('mars-session', crypto.randomUUID());
+          } catch (e) {}
+          if (shared) location.replace('/');
+          else remember(body.username, body.password).then(function () { location.replace('/'); });
+          return;
+        }
         if (/TWO_FACTOR/.test(st)) {
           tf.style.display = 'block'; c.focus();
           say(/INCORRECT/.test(st) && c.value ? 'The two-factor code is not correct.' : 'Enter the two-factor code from your authenticator app or email.', /INCORRECT/.test(st) && c.value ? 'err' : 'info');

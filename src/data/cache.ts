@@ -22,6 +22,7 @@ export interface DistrictCache {
 
 /** Storage back end: IndexedDB in the browser, a Map in tests. */
 export interface KV {
+    exclusive<T>(operation: () => Promise<T>): Promise<T>
     get(k: string): Promise<any>
     set(k: string, v: any): Promise<void>
     del(k: string): Promise<void>
@@ -30,7 +31,13 @@ export interface KV {
 
 export function memoryKV(): KV {
     const m = new Map<string, any>()
+    let pending: Promise<unknown> = Promise.resolve()
     return {
+        exclusive: (operation) => {
+            const result = pending.then(operation)
+            pending = result.catch(() => {})
+            return result
+        },
         get: async (k) => m.get(k),
         set: async (k, v) => void m.set(k, v),
         del: async (k) => void m.delete(k),
@@ -39,7 +46,7 @@ export function memoryKV(): KV {
 }
 
 export function indexedKV(): KV | null {
-    if (typeof indexedDB === 'undefined') return null
+    if (typeof indexedDB === 'undefined' || !navigator.locks) return null
     const open = () =>
         new Promise<IDBDatabase>((res, rej) => {
             const r = indexedDB.open(DB, 1)
@@ -50,12 +57,14 @@ export function indexedKV(): KV | null {
     const tx = async <T,>(mode: IDBTransactionMode, f: (s: IDBObjectStore) => IDBRequest<T>) => {
         const db = await open()
         return await new Promise<T>((res, rej) => {
-            const q = f(db.transaction(STORE, mode).objectStore(STORE))
-            q.onsuccess = () => res(q.result)
-            q.onerror = () => rej(q.error)
+            const transaction = db.transaction(STORE, mode)
+            const q = f(transaction.objectStore(STORE))
+            transaction.oncomplete = () => res(q.result)
+            transaction.onabort = () => rej(transaction.error)
         }).finally(() => db.close())
     }
     return {
+        exclusive: async (operation) => await navigator.locks.request(DB, operation),
         get: (k) => tx('readonly', (s) => s.get(k)),
         set: async (k, v) => void (await tx('readwrite', (s) => s.put(v, k))),
         del: async (k) => void (await tx('readwrite', (s) => s.delete(k))),
@@ -65,6 +74,7 @@ export function indexedKV(): KV | null {
 
 /** Whether this sign-in asked for no caching (the sign-in page's "shared computer" box). */
 export const sharedComputer = (): boolean => {
+    if (typeof window === 'undefined') return false
     try {
         return localStorage.getItem('mars-shared') === '1'
     } catch {
@@ -72,8 +82,13 @@ export const sharedComputer = (): boolean => {
     }
 }
 
+type CacheOwner = { owner: string; generation: string; lastUsed: number }
+const clearEntries = async (kv: KV) => {
+    for (const k of await kv.keys()) await kv.del(k)
+}
+
 export class PatientCache {
-    private key: CryptoKey | null = null
+    private generation: string | null = null
     constructor(
         private kv: KV,
         private owner: string, // `${server}|${username}`
@@ -81,50 +96,84 @@ export class PatientCache {
     ) {}
 
     private async cryptoKey(): Promise<CryptoKey> {
-        if (this.key) return this.key
         let k = (await this.kv.get('key')) as CryptoKey | undefined
         if (!k) {
             k = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'])
             await this.kv.set('key', k)
         }
-        return (this.key = k)
+        return k
     }
 
     /** Wipe everything that belongs to another account, or that has not been used for 14 days. */
     async housekeeping(): Promise<void> {
-        const meta = ((await this.kv.get('meta')) || {}) as { owner?: string; lastUsed?: number }
-        const stale = meta.lastUsed != null && this.now() - meta.lastUsed > CACHE_MAX_AGE_DAYS * 86400000
-        if ((meta.owner && meta.owner !== this.owner) || stale) await this.clear()
-        await this.kv.set('meta', { owner: this.owner, lastUsed: this.now() })
+        await this.kv.exclusive(async () => {
+            const meta = (await this.kv.get('meta')) as CacheOwner | undefined
+            const now = this.now()
+            if (meta?.owner === this.owner && meta.generation && now - meta.lastUsed <= CACHE_MAX_AGE_DAYS * 86400000) {
+                this.generation = meta.generation
+            } else {
+                await clearEntries(this.kv)
+                this.generation = crypto.randomUUID()
+            }
+            await this.kv.set('meta', { owner: this.owner, generation: this.generation, lastUsed: now })
+        })
     }
 
     async clear(): Promise<void> {
-        for (const k of await this.kv.keys()) await this.kv.del(k)
-        this.key = null
+        await this.kv.exclusive(async () => {
+            if (await this.isActive()) await clearEntries(this.kv)
+            this.generation = null
+        })
+    }
+
+    private async isActive(): Promise<boolean> {
+        const meta = (await this.kv.get('meta')) as CacheOwner | undefined
+        if (!this.generation || meta?.owner !== this.owner || meta.generation !== this.generation) return false
+        if (this.now() - meta.lastUsed <= CACHE_MAX_AGE_DAYS * 86400000) return true
+        await clearEntries(this.kv)
+        this.generation = null
+        return false
+    }
+
+    private async markUsed(): Promise<void> {
+        await this.kv.set('meta', { owner: this.owner, generation: this.generation, lastUsed: this.now() })
     }
 
     async read(district: string): Promise<DistrictCache | null> {
-        const box = (await this.kv.get('d:' + district)) as { iv: Uint8Array<ArrayBuffer>; data: ArrayBuffer } | undefined
-        if (!box) return null
-        try {
-            const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: box.iv }, await this.cryptoKey(), box.data)
-            const v = JSON.parse(new TextDecoder().decode(plain)) as DistrictCache
-            return v.district === district ? v : null
-        } catch {
-            await this.kv.del('d:' + district) // unreadable (key lost): reload instead
-            return null
-        }
+        return this.kv.exclusive(async () => {
+            if (sharedComputer() || !(await this.isActive())) return null
+            const box = (await this.kv.get('d:' + district)) as { iv: Uint8Array<ArrayBuffer>; data: ArrayBuffer } | undefined
+            if (!box) return null
+            try {
+                const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: box.iv }, await this.cryptoKey(), box.data)
+                const v = JSON.parse(new TextDecoder().decode(plain)) as DistrictCache
+                await this.markUsed()
+                return v.district === district ? v : null
+            } catch {
+                await this.kv.del('d:' + district)
+                return null
+            }
+        })
     }
 
     async write(c: DistrictCache): Promise<void> {
-        const iv = crypto.getRandomValues(new Uint8Array(12))
-        const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await this.cryptoKey(), new TextEncoder().encode(JSON.stringify(c)))
-        await this.kv.set('d:' + c.district, { iv, data })
+        await this.kv.exclusive(async () => {
+            if (sharedComputer() || !(await this.isActive())) return
+            const iv = crypto.getRandomValues(new Uint8Array(12))
+            const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await this.cryptoKey(), new TextEncoder().encode(JSON.stringify(c)))
+            await this.kv.set('d:' + c.district, { iv, data })
+            await this.markUsed()
+        })
     }
 }
 
 /** Remove all cached patient records (called at sign-out). */
 export async function wipeCache(): Promise<void> {
     const kv = indexedKV()
-    if (kv) for (const k of await kv.keys()) await kv.del(k)
+    if (kv) await kv.exclusive(() => clearEntries(kv))
+    else if (typeof indexedDB !== 'undefined') await new Promise<void>((resolve, reject) => {
+        const removal = indexedDB.deleteDatabase(DB)
+        removal.onsuccess = () => resolve()
+        removal.onerror = () => reject(removal.error)
+    })
 }
