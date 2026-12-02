@@ -68,7 +68,7 @@ export function Journeys() {
     }, [eng, u, CUR])
     const [q, setQ] = useState('')
     const shown = people.filter((x) => !q.trim() || anonId(x.p).toLowerCase().includes(q.trim().toLowerCase()) || (ds.units[x.ou]?.name || '').toLowerCase().includes(q.trim().toLowerCase()))
-    const sel = st.journey && people.some((x) => x.p === st.journey) ? st.journey : st.journey || shown[0]?.p || null
+    const sel = st.journey && people.some((x) => x.p === st.journey) ? st.journey : shown[0]?.p || null
     if (!p)
         return (
             <div className="page">
@@ -97,7 +97,7 @@ export function Journeys() {
                         {!shown.length && <li className="muted">No patients.</li>}
                     </ul>
                 </Panel>
-                {sel ? <Timeline person={sel} identified={config.identified && scope.patients} /> : <Panel title="Journey" name="Journey"><p className="muted">Choose a patient.</p></Panel>}
+                {sel ? <Timeline key={sel} person={sel} identified={config.identified && scope.patients} /> : <Panel title="Journey" name="Journey"><p className="muted">Choose a patient.</p></Panel>}
             </div>
         </div>
     )
@@ -125,7 +125,7 @@ function Timeline({ person, identified }: { person: string; identified: boolean 
                         /* names stay as product codes */
                     }
                 }
-                setEvents(evs as any)
+                if (!ac.signal.aborted) setEvents(evs)
             })
             .catch((e) => !ac.signal.aborted && setErr(e?.message || 'The journey could not be loaded.'))
         if (identified)
@@ -134,7 +134,7 @@ function Timeline({ person, identified }: { person: string; identified: boolean 
                 .then((r: any) => {
                     const a = Object.fromEntries((r.t.attributes || []).map((x: any) => [x.attribute, x.value]))
                     const name = [a[PERSON_ATTRIBUTES.firstName], a[PERSON_ATTRIBUTES.surname]].filter(Boolean).join(' ')
-                    if (name) setWho({ name, phone: a[PERSON_ATTRIBUTES.phone] })
+                    if (name && !ac.signal.aborted) setWho({ name, phone: a[PERSON_ATTRIBUTES.phone] })
                 })
                 .catch(() => {})
         return () => ac.abort()
@@ -147,6 +147,7 @@ function Timeline({ person, identified }: { person: string; identified: boolean 
             title={who ? `${who.name}${who.phone ? ` · ${who.phone}` : ''}` : anonId(person)}
             sub={identified ? '' : 'anonymous ID'}
             name={`Journey ${anonId(person)}`}
+            imageExport={false}
             extra={
                 <a className="det no-export" href={patientLink(person, firstOu)} target="_blank" rel="noopener noreferrer">
                     Open in eRegisters ↗

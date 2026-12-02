@@ -20,13 +20,13 @@ export function previousPeriod(M: string[], per: Period): Period | null {
 export interface UnitRow {
     id: string
     name: string
-    tests: number
-    pos: number
+    tests: number | null
+    pos: number | null
     positivity: number | null
     rdtShare: number | null
     suspected: number | null
     treatedPct: number | null
-    blankOld: number
+    blankOld: number | null
     sameDay: number | null
 }
 
@@ -52,9 +52,10 @@ export function findings(eng: Engine, uid: string, per: Period, M: string[]): st
     const place = eng.ds.units[uid]?.name || 'this area'
     const t = eng.testing(uid, per)
     const out: string[] = []
+    if (t.tests == null) return [`Malaria testing figures are unavailable for ${place} in ${per.label}.`]
     if (!t.tests) return [`No malaria tests are recorded in eRegisters for ${place} in ${per.label}.`]
     out.push(`${fint(t.tests)} malaria tests were recorded in ${place} in ${per.label}; ${fint(t.pos)} were positive (${fmt(t.positivity)}% of tests with a result).`)
-    out.push(`${fmt(t.rdtShare)}% of tests were RDTs and ${fmt(pct(t.bs, t.tests))}% were microscopy (B/s).`)
+    out.push(`${fmt(t.rdtShare)}% of tests were RDTs and ${fmt(pct(t.bs ?? 0, t.tests))}% were microscopy (B/s).`)
     const prev = previousPeriod(M, per)
     if (prev) {
         const q = eng.testing(uid, prev)
@@ -75,6 +76,7 @@ export function findings(eng: Engine, uid: string, per: Period, M: string[]): st
     }
     if (t.blankOld) out.push(`${fint(t.blankOld)} malaria tests still have no result recorded more than 7 days later.`)
     const s = eng.stock(uid, per)
-    if (s.reporting) out.push(`${fint(s.out.al)} of ${fint(s.reporting)} facilities that reported stock had artemether/lumefantrine stock-out days; ${fint(s.out.rdt)} had RDT stock-out days.`)
+    if (s.reporters.al) out.push(`${fint(s.out.al)} of ${fint(s.reporters.al)} facilities with valid AL stock-out data reported artemether/lumefantrine stock-out days.`)
+    if (s.reporters.rdt) out.push(`${fint(s.out.rdt)} of ${fint(s.reporters.rdt)} facilities with valid RDT stock-out data reported RDT stock-out days.`)
     return out
 }

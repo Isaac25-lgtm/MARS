@@ -28,7 +28,6 @@ const PALETTE = ['#e3eef4', '#b4d3e2', '#7fb1cc', '#4a88ad', '#1f5c82']
 export function metricValue(eng: Engine, uid: string, per: Period, k: MapMetric): number | null {
     if (k === 'suspected') return eng.patients(uid, per)?.suspectedPatients ?? null
     const t = eng.testing(uid, per)
-    if (!t.tests && t.source === 'server' && eng.facilities(uid).every((f) => !eng.ds.counts.tests[f])) return null
     return k === 'positivity' ? t.positivity : k === 'pos' ? t.pos : t.tests
 }
 
@@ -91,7 +90,7 @@ export function MapView({ metric, per, H = 460, W = 640, showPoints = true }: { 
     const pts = facs.map((f) => ds.points[f] as Pt)
     const P = projector(extent(feats, pts), W, H, 14)
     const fpos = new Map(facs.map((f) => [f, eng.testing(f, per).pos]))
-    const maxPos = Math.max(1, ...fpos.values())
+    const maxPos = Math.max(1, ...[...fpos.values()].map((n) => n ?? 0))
     const m = METRICS[metric]
     const txt = (v: number | null) => (v == null ? 'no data' : m.unit === '%' ? `${fmt(v)}%` : fint(v))
     return (
@@ -121,21 +120,21 @@ export function MapView({ metric, per, H = 460, W = 640, showPoints = true }: { 
                 })}
                 {facs.map((f) => {
                     const [x, y] = ds.points[f] as Pt
-                    const n = fpos.get(f) || 0
+                    const n = fpos.get(f) ?? null
                     return (
                         <circle
                             key={f}
                             cx={P.px(x)}
                             cy={P.py(y)}
-                            r={2.5 + 9 * Math.sqrt(n / maxPos)}
-                            fill="rgba(217,130,43,.55)"
-                            stroke="#a35b12"
+                            r={2.5 + 9 * Math.sqrt((n ?? 0) / maxPos)}
+                            fill={n == null ? '#e9ebee' : 'rgba(217,130,43,.55)'}
+                            stroke={n == null ? '#818895' : '#a35b12'}
                             strokeWidth={0.8}
                             {...tip(
                                 <>
                                     <b>{ds.units[f]?.name}</b>
                                     <br />
-                                    Positive malaria tests: {fint(n)}
+                                    Positive malaria tests: {n == null ? 'no data' : fint(n)}
                                 </>
                             )}
                             onClick={() => select(f)}

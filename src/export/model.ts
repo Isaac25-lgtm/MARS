@@ -83,7 +83,7 @@ export function buildReport(eng: Engine, unit: string, per: Period, M: string[],
             { label: 'People who tested positive', value: p ? fint(p.positivePatients) : '—', band: 'N', sub: p ? `${fint(p.encounters)} positive visits` : 'patient records not loaded' },
             { label: `Positive again (${REPEAT.min}–${REPEAT.max} days)`, value: p ? fint(p.suspectedPatients) : '—', band: 'N', sub: p ? `${fmt(p.suspectedPct)}% of people positive` : '' },
             { label: 'Antimalarial recorded', value: p?.treatedPct != null ? `${fmt(p.treatedPct)}%` : '—', band: 'N', sub: p ? `AL ${fmt(p.alPct)}%` : '' },
-            { label: 'Facilities with AL stock-outs', value: s.reporting ? fint(s.out.al) : '—', band: 'N', sub: s.reporting ? `of ${fint(s.reporting)} reporting` : 'no reports' },
+            { label: 'Facilities with AL stock-outs', value: s.reporters.al ? fint(s.out.al) : '—', band: 'N', sub: s.reporters.al ? `of ${fint(s.reporters.al)} with valid AL data` : 'AL stock-out figures unavailable' },
         ],
         tables: [],
         charts: [],
@@ -102,7 +102,7 @@ export function buildReport(eng: Engine, unit: string, per: Period, M: string[],
     m.charts.push({ title: 'Positive malaria tests by month', kind: 'bar', categories: mon.map((r) => mlab(r.x)), series: [{ name: 'Positive', values: mon.map((r) => r.t.pos) }], unit: '' })
     const subs = eng.subunits(unit)
     if (subs.length) {
-        const rows = unitRows(eng, subs, per).filter((r) => r.tests > 0)
+        const rows = unitRows(eng, subs, per)
         m.tables.push({
             title: `By place — ${name}`,
             head: ['Place', 'Malaria tests', 'Positive', 'Positivity %', 'RDT share %', 'Positive again', 'Antimalarial recorded %', 'No result after 7 days'],
@@ -114,7 +114,7 @@ export function buildReport(eng: Engine, unit: string, per: Period, M: string[],
         m.tables.push({
             title: `Patients positive again within ${REPEAT.min}–${REPEAT.max} days (anonymous IDs)`,
             head: ['Patient', 'Health facility', 'First positive', 'Positive again', 'Days apart', 'Antimalarial at first visit'],
-            rows: pairs.slice(0, 500).map((r) => [{ v: anonId(r.p) }, { v: ds.units[r.second.ou]?.name || '' }, { v: dayLabel(r.first.d) }, { v: dayLabel(r.second.d) }, { v: r.gap }, { v: r.first.antimalarial ? r.first.meds.join(', ') : 'not recorded' }]),
+            rows: pairs.map((r) => [{ v: anonId(r.p) }, { v: ds.units[r.second.ou]?.name || '' }, { v: dayLabel(r.first.d) }, { v: dayLabel(r.second.d) }, { v: r.gap }, { v: r.first.antimalarial ? r.first.meds.join(', ') : 'not recorded' }]),
             note: CAUTION,
         })
         const mix = eng.medicineMix(unit, per)

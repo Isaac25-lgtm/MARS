@@ -17,28 +17,29 @@ export function Treatment() {
     const stockRows = facs
         .map((f) => {
             let months = 0
-            const d = { al: 0, art: 0, rdt: 0 }
+            const d: Record<'al' | 'art' | 'rdt', number | null> = { al: null, art: null, rdt: null }
             for (const m of CUR.months) {
                 const v = ds.stock[f]?.[m]
                 if (!v) continue
                 months++
-                d.al += v.al_out || 0
-                d.art += v.art_out || 0
-                d.rdt += v.rdt_out || 0
+                for (const k of ['al', 'art', 'rdt'] as const) {
+                    const days = v[`${k}_out`]
+                    if (days != null) d[k] = (d[k] ?? 0) + days
+                }
             }
-            return { f, months, ...d }
+            return { f, months, ...d, total: (d.al ?? 0) + (d.rdt ?? 0) + (d.art ?? 0) }
         })
         .filter((r) => r.months > 0)
-        .sort((a, b) => b.al + b.rdt + b.art - (a.al + a.rdt + a.art) || ds.units[a.f].name.localeCompare(ds.units[b.f].name))
+        .sort((a, b) => b.total - a.total || ds.units[a.f].name.localeCompare(ds.units[b.f].name))
     return (
         <div className="page">
             <PageHead title="Treatment & stock" lede="Antimalarials recorded on the same clinic visit as a positive test, and stock-outs reported in HMIS 105. A recorded medicine shows what was entered, not that it was taken." />
             <div className="kpis">
                 <Kpi label="Antimalarial recorded" value={p?.treatedPct != null ? `${fmt(p.treatedPct)}%` : '—'} sub={p ? `${fint(p.treated)} of ${fint(p.encounters)} positive visits` : 'open a district'} />
                 <Kpi label="Artemether/lumefantrine (AL)" value={p?.alPct != null ? `${fmt(p.alPct)}%` : '—'} sub="of positive visits" />
-                <Kpi label="Given less than prescribed" value={under.both ? `${fmt((100 * under.less) / under.both)}%` : '—'} sub={under.both ? `${fint(under.less)} of ${fint(under.both)} records with both quantities` : 'quantities not recorded'} />
-                <Kpi label="Facilities with AL stock-outs" value={s.reporting ? fint(s.out.al) : '—'} sub={s.reporting ? `of ${fint(s.reporting)} reporting stock` : 'no stock reports'} />
-                <Kpi label="Facilities with RDT stock-outs" value={s.reporting ? fint(s.out.rdt) : '—'} sub={s.reporting ? `of ${fint(s.reporting)} reporting stock` : 'no stock reports'} />
+                <Kpi label="Given less than prescribed" value={p && under.both ? `${fmt((100 * under.less) / under.both)}%` : '—'} sub={!p ? 'patient figures unavailable' : under.both ? `${fint(under.less)} of ${fint(under.both)} records with both quantities` : 'quantities not recorded'} />
+                <Kpi label="Facilities with AL stock-outs" value={s.reporters.al ? fint(s.out.al) : '—'} sub={s.reporters.al ? `of ${fint(s.reporters.al)} with valid AL data` : 'AL stock-out figures unavailable'} />
+                <Kpi label="Facilities with RDT stock-outs" value={s.reporters.rdt ? fint(s.out.rdt) : '—'} sub={s.reporters.rdt ? `of ${fint(s.reporters.rdt)} with valid RDT data` : 'RDT stock-out figures unavailable'} />
             </div>
             {!p ? (
                 <NeedsDistrict />
@@ -74,9 +75,9 @@ export function Treatment() {
                         rows={stockRows.map((r) => [<span className="click" onClick={() => select(r.f)}>{ds.units[r.f].name}</span>, r.months, r.al, r.rdt, r.art])}
                     />
                 ) : (
-                    <p className="muted">No HMIS 105 stock reports for this place and period.</p>
+                    <p className="muted">{ds.stockFailed ? 'HMIS 105 stock figures are unavailable.' : 'No HMIS 105 stock reports for this place and period.'}</p>
                 )}
-                <p className="note">Days out of stock summed over the months reported. Facilities that did not report are not listed: missing reports are not counted as "in stock".</p>
+                <p className="note">Stock-out days are summed from valid reported values. A dash means the figure is unavailable for that commodity.</p>
             </Panel>
         </div>
     )

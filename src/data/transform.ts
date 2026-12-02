@@ -1,13 +1,14 @@
 // Pure transformations from eRegisters API responses to MARS records. No network here (unit-tested).
 // Only the fields MARS needs are kept; every other value in a response is dropped on arrival.
 import { classifyResult, DE, MALARIA_TESTS, ANTIMALARIALS } from '../config/eregisters'
-import type { CountTable, Med, OrgUnit, Test } from '../engine/types'
+import type { CountTable, Med, OrgUnit, ServerCounts, Test } from '../engine/types'
 
 export interface RawEvent {
     event: string
     trackedEntity?: string
     orgUnit: string
     occurredAt?: string
+    programStage?: string
     dataValues?: { dataElement: string; value?: string }[]
 }
 
@@ -57,6 +58,35 @@ export function toCounts(g: AnalyticsGrid | null | undefined): CountTable {
         ;(out[r[io]] = out[r[io]] || {})[r[ip]] = (out[r[io]]?.[r[ip]] || 0) + v
     }
     return out
+}
+
+export function addLabCounts(grid: AnalyticsGrid, counts: ServerCounts, typeField: string, resultField?: string): void {
+    const names = grid.headers.map((h) => h.name)
+    const indexOf = (field: string) => names.findIndex((name) => name === field || name === field.slice(field.lastIndexOf('.') + 1))
+    const [type, org, month, value] = [typeField, 'ou', 'pe', 'value'].map(indexOf)
+    const result = resultField ? indexOf(resultField) : -1
+    if ([type, org, month, value].includes(-1) || (resultField && result === -1)) throw new Error('Unexpected eRegisters laboratory analytics columns')
+    const add = (table: CountTable, f: string, m: string, count: number) => {
+        const row = (table[f] ??= {})
+        row[m] = (row[m] ?? 0) + count
+    }
+    for (const row of grid.rows) {
+        const method = MALARIA_TESTS[row[type]?.trim()]
+        if (!method) continue
+        const n = Number(row[value])
+        const [f, m] = [row[org], row[month]]
+        if (!f || !m || !Number.isSafeInteger(n) || n < 0 || row[value] === '') throw new Error('Unexpected eRegisters laboratory count')
+        if (result === -1) {
+            add(counts.tests, f, m, n)
+            add(counts[method]!, f, m, n)
+            continue
+        }
+        const r = classifyResult(row[result]).r
+        if (r !== 'pos' && r !== 'neg') continue
+        add(counts[r], f, m, n)
+        if (method === 'rdt') add(r === 'pos' ? counts.posRdt! : counts.negRdt!, f, m, n)
+        if (method === 'bs') add(r === 'pos' ? counts.posBs! : counts.negBs!, f, m, n)
+    }
 }
 
 /** Aggregate analytics rows (dx, ou, pe, value) -> facility -> month -> dx -> value. */

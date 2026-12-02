@@ -1,15 +1,12 @@
 // Ask MARS: answers questions about the dashboard's figures for any place and period the account can see, and opens the
-// right page. Answers come from the calculation engine. When the hosted AI is configured, a question the rules cannot
-// answer is sent with verified aggregate facts only (never patient IDs); every line of the reply is checked.
+// right page. Answers come from the calculation engine and the question stays in the browser.
 import { useEffect, useRef, useState } from 'react'
-import { askAI, aiAvailable } from '../ai/client'
-import { factTag, resolveFactLine } from '../ai/factReferences'
 import { REPEAT } from '../engine/engine'
 import { MON } from '../engine/periods'
 import type { Period } from '../engine/types'
 import { Rich } from './common'
 import { fint, fmt } from './format'
-import { CAUTION, findings, topFacilities } from './insights'
+import { CAUTION, topFacilities } from './insights'
 import { useStore, type Page } from './store'
 
 const SUGG = ['How many tested positive again this month?', 'Which facilities have the most patients positive again?', 'Positivity last month', 'Is antimalarial resistance confirmed?', 'AL stock-outs', 'Tests with no result', 'Show me patient journeys']
@@ -18,11 +15,10 @@ const PAGE_NAME: Record<Page, string> = { overview: 'Overview', testing: 'Testin
 
 export default function Ask() {
     const S = useStore()
-    const { eng, ds, P, M, CUR, st, select, go } = S
+    const { eng, ds, P, CUR, st, select, go } = S
     const [open, setOpen] = useState(false)
     const [msgs, setMsgs] = useState<Msg[]>([])
     const [q, setQ] = useState('')
-    const [busy, setBusy] = useState(false)
     const body = useRef<HTMLDivElement>(null)
     const inp = useRef<HTMLInputElement>(null)
     useEffect(() => {
@@ -30,7 +26,9 @@ export default function Ask() {
         if (open) inp.current?.focus()
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [open])
-    useEffect(() => body.current?.scrollTo({ top: body.current.scrollHeight }), [msgs])
+    useEffect(() => {
+        body.current?.scrollTo({ top: body.current.scrollHeight })
+    }, [msgs])
 
     const names = Object.values(ds.units)
         .filter((u) => [2, 3, 5, 6].includes(u.level))
@@ -71,14 +69,15 @@ export default function Ask() {
         if (/\b(open|go to|take me|show me|navigate)\b/.test(t) && topic) return { me: false, text: `Opening **${PAGE_NAME[topic]}** for ${where}.`, go: { unit: u, page: topic } }
         const tt = eng.testing(u, per)
         const p = eng.patients(u, per)
-        const needP = `Patient records for ${name} are not loaded yet: open the district to see this.`
+        const needP = `Patient-level figures are unavailable for ${where}.`
         if (/\b(which|where|most|highest|top|lowest)\b/.test(t) && /(facilit|place|sub.?count|district)/.test(t)) {
             if (/again|repeat|return/.test(t)) {
                 if (!p) return { me: false, text: needP }
                 const top = topFacilities(eng, u, per, 5)
                 return { me: false, text: top.length ? `Most patients positive again in ${where}: ${top.map((f, i) => `${i + 1}. ${f.name} **${fint(f.n)}**`).join(' · ')}.` : `No patient tested positive again in ${where}.`, go: { unit: u, page: 'repeats' } }
             }
-            const rows = eng.subunits(u).map((id) => ({ id, v: eng.testing(id, per) })).filter((r) => r.v.tests > 0)
+            const rows = eng.subunits(u).map((id) => ({ id, v: eng.testing(id, per) })).filter((r) => r.v.positivity != null)
+            if (!rows.length) return { me: false, text: `Test positivity by place is unavailable for ${where}.`, go: { unit: u, page: 'testing' } }
             const low = /lowest/.test(t)
             rows.sort((a, b) => (low ? (a.v.positivity ?? 0) - (b.v.positivity ?? 0) : (b.v.positivity ?? 0) - (a.v.positivity ?? 0)))
             return { me: false, text: `${low ? 'Lowest' : 'Highest'} test positivity in ${where}: ${rows.slice(0, 5).map((r, i) => `${i + 1}. ${ds.units[r.id].name} **${fmt(r.v.positivity)}%** (${fint(r.v.tests)} tests)`).join(' · ')}.`, go: { unit: u, page: 'testing' } }
@@ -90,43 +89,33 @@ export default function Ask() {
         if (topic === 'treatment') {
             if (/stock/.test(t)) {
                 const s = eng.stock(u, per)
-                return { me: false, text: s.reporting ? `${where}: **${fint(s.out.al)}** of ${fint(s.reporting)} facilities that reported stock had AL stock-out days, **${fint(s.out.rdt)}** had RDT stock-out days and **${fint(s.out.art)}** artesunate.` : `No HMIS 105 stock reports for ${where}.`, go: { unit: u, page: 'treatment' } }
+                const commodities = { al: 'AL', rdt: 'RDT', art: 'artesunate' } as const
+                const reported = (Object.keys(commodities) as (keyof typeof commodities)[]).map((k) => s.reporters[k]
+                    ? `**${fint(s.out[k])}** of ${fint(s.reporters[k])} facilities with valid data reported ${commodities[k]} stock-out days`
+                    : `${commodities[k]} stock-out figures unavailable`)
+                return { me: false, text: `${where}: ${reported.join('. ')}.`, go: { unit: u, page: 'treatment' } }
             }
             if (!p) return { me: false, text: needP }
             return { me: false, text: `${where}: an antimalarial was recorded for **${fmt(p.treatedPct)}%** of positive visits; artemether/lumefantrine for **${fmt(p.alPct)}%**. A record shows what was entered, not that it was taken.`, go: { unit: u, page: 'treatment' } }
         }
         if (topic === 'dq') {
+            if (tt.blankOld == null) return { me: false, text: `The count of tests missing a result after 7 days is unavailable for ${where}.`, go: { unit: u, page: 'dq' } }
             return { me: false, text: `${where}: **${fint(tt.blankOld)}** malaria tests have no result after 7 days${p ? `; **${fint(p.sameDay)}** same-day repeat visits are flagged as possible double entries` : ''}.`, go: { unit: u, page: 'dq' } }
         }
         if (topic === 'testing' || /malaria|cases?/.test(t)) {
+            if (tt.tests == null) return { me: false, text: `Malaria testing figures are unavailable for ${where}.`, go: { unit: u, page: 'testing' } }
             return { me: false, text: `${where}: **${fint(tt.tests)}** malaria tests (${fmt(tt.rdtShare)}% RDT), **${fint(tt.pos)}** positive, positivity **${fmt(tt.positivity)}%**.`, go: { unit: u, page: 'testing' } }
         }
         return null
     }
 
-    const send = async (text: string) => {
+    const send = (text: string) => {
         if (!text.trim()) return
         let a: Msg | null = null
         try {
             a = answer(text)
         } catch {
             a = null
-        }
-        if (!a && (await aiAvailable())) {
-            setMsgs((m) => [...m, { me: true, text }])
-            setBusy(true)
-            try {
-                const facts = findings(eng, st.unit, CUR, M)
-                const r = await askAI(text, facts.map((f, i) => `${factTag(i)} ${f}`), ds.units[st.unit]?.name || '', CUR.label)
-                const lines = (r.answer || []).map((l) => resolveFactLine(String(l), facts))
-                const ok = lines.length && lines.every((l): l is string => l != null)
-                setMsgs((m) => [...m, { me: false, text: ok ? (lines as string[]).join(' ') : "I couldn't answer that from the dashboard's figures. Try naming a topic (testing, positive again, treatment, stock, data quality), a place and a period." }])
-            } catch {
-                setMsgs((m) => [...m, { me: false, text: 'Ask MARS is not available right now. Try one of the suggestions.' }])
-            } finally {
-                setBusy(false)
-            }
-            return
         }
         const msg = a || { me: false, text: "I didn't recognise a topic. Ask about testing, positivity, patients positive again, treatment, stock or data quality, and name a place or period if you like." }
         setMsgs((m) => [...m, { me: true, text }, msg])
@@ -165,11 +154,10 @@ export default function Ask() {
                                 )}
                             </div>
                         ))}
-                        {busy && <div className="ask-m bot muted">Thinking…</div>}
                     </div>
                     <div className="ask-sugg">
                         {SUGG.map((s) => (
-                            <button key={s} type="button" onClick={() => void send(s)}>
+                            <button key={s} type="button" onClick={() => send(s)}>
                                 {s}
                             </button>
                         ))}
@@ -178,7 +166,7 @@ export default function Ask() {
                         className="ask-in"
                         onSubmit={(e) => {
                             e.preventDefault()
-                            void send(q)
+                            send(q)
                             setQ('')
                         }}
                     >

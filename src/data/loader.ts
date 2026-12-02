@@ -7,9 +7,9 @@
 // facilities enter data during the day and pages can shift while they are read.
 import { DE, FIRST_MONTH, HMIS105, MALARIA_TESTS, ANTIMALARIALS, PROGRAM, STAGES, STOCK } from '../config/eregisters'
 import { dataMonths } from '../engine/periods'
-import type { CountTable, Dataset, Med, ServerCounts, StockKey, Test } from '../engine/types'
+import type { Dataset, Med, ServerCounts, StockKey, Test } from '../engine/types'
 import type { PatientCache } from './cache'
-import { buildUnits, toCounts, toDxTable, toMed, toTest, type AnalyticsGrid, type RawEvent } from './transform'
+import { addLabCounts, buildUnits, toCounts, toDxTable, toMed, toTest, type AnalyticsGrid, type RawEvent } from './transform'
 
 export interface DataEngineLike {
     query: (q: Record<string, { resource: string; id?: string; params?: Record<string, unknown> }>, opts?: { signal?: AbortSignal }) => Promise<any>
@@ -19,7 +19,7 @@ export type Progress = (done: number, total: number, label: string) => void
 export interface UserScope {
     username: string
     displayName: string
-    roots: { id: string; name: string; level: number }[]
+    roots: { id: string; name: string; level: number; path?: string }[]
     /** the account may open individual records (tracker search scope + programme data access) */
     patients: boolean
 }
@@ -48,7 +48,7 @@ export async function loadUserScope(eng: DataEngineLike, signal?: AbortSignal): 
     const raw: any[] = (me.dataViewOrganisationUnits?.length ? me.dataViewOrganisationUnits : me.organisationUnits) || []
     const roots = raw
         .filter((o) => !raw.some((p) => p.id !== o.id && String(o.path).includes(`/${p.id}/`)))
-        .map((o) => ({ id: o.id, name: String(o.displayName).trim(), level: o.level }))
+        .map((o) => ({ id: o.id, name: String(o.displayName).trim(), level: o.level, path: o.path }))
         .sort((a, b) => a.level - b.level || a.name.localeCompare(b.name))
     let programRead = false
     try {
@@ -57,7 +57,7 @@ export async function loadUserScope(eng: DataEngineLike, signal?: AbortSignal): 
     } catch {
         /* no access to the programme: patient records are not available */
     }
-    return { username: me.username, displayName: me.displayName, roots, patients: programRead && (me.teiSearchOrganisationUnits?.length || me.organisationUnits?.length) > 0 }
+    return { username: me.username, displayName: me.displayName, roots, patients: programRead && (me.teiSearchOrganisationUnits?.length || me.organisationUnits?.length || 0) > 0 }
 }
 
 async function pool<T>(tasks: (() => Promise<T>)[], size: number): Promise<T[]> {
@@ -74,18 +74,25 @@ async function pool<T>(tasks: (() => Promise<T>)[], size: number): Promise<T[]> 
 
 export interface PullResult {
     rows: RawEvent[]
-    total: number
+    total: number | null
     complete: boolean
+}
+
+const eventTotal = (r: any): number | null => {
+    const total = r?.pager?.total ?? r?.total
+    return Number.isSafeInteger(total) && total >= 0 ? total : null
 }
 
 /** Audited, parallel paged pull of tracker events. */
 export async function pullEvents(eng: DataEngineLike, params: Record<string, unknown>, signal?: AbortSignal, onPage?: (done: number, total: number) => void): Promise<PullResult> {
-    let last: PullResult = { rows: [], total: 0, complete: false }
+    let last: PullResult = { rows: [], total: null, complete: false }
     for (let attempt = 0; attempt < 2; attempt++) {
         const base = { ...params, pageSize: PAGE, totalPages: true, order: 'occurredAt:asc,event:asc' }
         const first = await get2(eng, 'tracker/events', { ...base, page: 1 }, signal)
-        const total: number = first?.pager?.total ?? first?.total ?? 0
-        const pages: number = first?.pager?.pageCount ?? Math.max(1, Math.ceil(total / PAGE))
+        const total = eventTotal(first)
+        const serverPageCount = first?.pager?.pageCount
+        const pages = Number.isSafeInteger(serverPageCount) && serverPageCount > 0
+            ? serverPageCount : Math.max(1, Math.ceil((total ?? 0) / PAGE))
         const list = (r: any): RawEvent[] => r?.instances ?? r?.events ?? []
         const rows = [...list(first)]
         let done = 1
@@ -99,8 +106,8 @@ export async function pullEvents(eng: DataEngineLike, params: Record<string, unk
             PARALLEL
         )
         rest.forEach((r) => rows.push(...r))
-        const byId = new Map(rows.map((e) => [e.event, e]))
-        last = { rows: [...byId.values()], total, complete: byId.size === total }
+        const byId = new Map(rows.filter((e) => typeof e.event === 'string' && e.event.length > 0).map((e) => [e.event, e]))
+        last = { rows: [...byId.values()], total, complete: total !== null && rows.length === total && byId.size === total }
         if (last.complete) return last
     }
     return last
@@ -120,6 +127,7 @@ export interface DistrictRecords {
     meds: Med[]
     warnings: string[]
     fromCache: boolean
+    complete: boolean
 }
 
 /** Patient records for one district: from the encrypted cache plus changes since the last sync, or a full pull. */
@@ -127,8 +135,8 @@ export async function loadDistrictRecords(eng: DataEngineLike, district: string,
     const warnings: string[] = []
     const tomorrow = iso(new Date(Date.parse(today) + 86400000))
     const started = new Date().toISOString()
-    const cached = cache ? await cache.read(district) : null
-    if (cached) {
+    const cached = cache ? await cache.read(district).catch(() => null) : null
+    if (cached?.from === firstDay) {
         try {
             onProgress('Checking for new and corrected records', 0.2)
             const since = new Date(Date.parse(cached.syncedAt) - 86400000).toISOString() // one-day overlap
@@ -154,10 +162,11 @@ export async function loadDistrictRecords(eng: DataEngineLike, district: string,
                 get(eng, 'tracker/events', { ...labParams(district, tomorrow), fields: 'event', pageSize: 1, totalPages: true }, signal),
                 get(eng, 'tracker/events', { ...medParams(district, tomorrow), fields: 'event', pageSize: 1, totalPages: true }, signal),
             ])
-            if (lab.complete && med.complete && lt?.pager?.total === tests.size && mt?.pager?.total === meds.size) {
+            if (lab.complete && med.complete && eventTotal(lt) === tests.size && eventTotal(mt) === meds.size) {
                 const out = { district, tests: [...tests.values()], meds: [...meds.values()], syncedAt: started, from: firstDay }
-                await cache!.write(out)
-                return { district, tests: out.tests, meds: out.meds, warnings, fromCache: true }
+                signal?.throwIfAborted()
+                await cache!.write(out).catch(() => {})
+                return { district, tests: out.tests, meds: out.meds, warnings, fromCache: true, complete: true }
             }
         } catch (e: any) {
             if (signal?.aborted) throw e
@@ -167,12 +176,14 @@ export async function loadDistrictRecords(eng: DataEngineLike, district: string,
     const lab = await pullEvents(eng, labParams(district, tomorrow), signal, (d, n) => onProgress('Malaria tests', 0.05 + 0.6 * (d / n)))
     onProgress('Antimalarial medicines', 0.65)
     const med = await pullEvents(eng, medParams(district, tomorrow), signal, (d, n) => onProgress('Antimalarial medicines', 0.65 + 0.33 * (d / n)))
-    if (!lab.complete) warnings.push(`Malaria tests: eRegisters returned ${lab.rows.length} of ${lab.total} records (data were being entered while loading). Figures may be slightly incomplete; reload to refresh.`)
-    if (!med.complete) warnings.push(`Antimalarial medicines: eRegisters returned ${med.rows.length} of ${med.total} records. Treatment figures may be slightly incomplete; reload to refresh.`)
+    if (!lab.complete) warnings.push(`Malaria tests: could not verify the complete record count${lab.total == null ? '' : ` (${lab.rows.length} of ${lab.total})`}. Patient figures are unavailable. Reload to retry.`)
+    if (!med.complete) warnings.push(`Antimalarial medicines: could not verify the complete record count${med.total == null ? '' : ` (${med.rows.length} of ${med.total})`}. Patient figures are unavailable. Reload to retry.`)
     const tests = lab.rows.map(toTest).filter((t): t is Test => !!t)
     const meds = med.rows.map(toMed).filter((m): m is Med => !!m)
-    if (cache && lab.complete && med.complete) await cache.write({ district, tests, meds, syncedAt: started, from: firstDay })
-    return { district, tests, meds, warnings, fromCache: false }
+    const complete = lab.complete && med.complete
+    signal?.throwIfAborted()
+    if (cache && complete) await cache.write({ district, tests, meds, syncedAt: started, from: firstDay }).catch(() => {})
+    return { district, tests, meds, warnings, fromCache: false, complete }
 }
 
 const STOCK_DX: [string, StockKey][] = [
@@ -228,27 +239,63 @@ export async function loadDataset(eng: DataEngineLike, scope: UserScope, onProgr
             return await f() // one retry: most failures are transient
         }
     }
-    const ev = (stage: string, filter: string[]) => retry(() => get(eng, `analytics/events/aggregate/${PROGRAM}`, { stage, dimension: [ou, pe], filter, outputType: 'EVENT', skipMeta: true }, signal)).then((g: AnalyticsGrid) => toCounts(g))
-    const tt = (f: string) => `${STAGES.lab}.${DE.testType}:${f}`
-    const rs = (f: string) => `${STAGES.lab}.${DE.result}:${f}`
-    const empty: CountTable = {}
-    let counts: ServerCounts = { tests: empty, rdt: empty, bs: empty, pos: empty, neg: empty, visits: empty }
+    const testType = `${STAGES.lab}.${DE.testType}`
+    const result = `${STAGES.lab}.${DE.result}`
+    const facilityIds = Object.values(units).filter((u) => u.level === 6).map((u) => u.id)
+    const eventGrids = async (stage: string, items: string[], monthsHere = months, facilities = facilityIds, unitDimension = ou): Promise<AnalyticsGrid[]> => {
+        // DHIS2 returns a conflict when an event aggregate exceeds its result limit. Partition into disjoint requests.
+        try {
+            const grid: AnalyticsGrid = await retry(() => get(eng, `analytics/events/aggregate/${PROGRAM}`, {
+                stage, dimension: [unitDimension, `pe:${monthsHere.join(';')}`, ...items],
+                outputType: 'EVENT', skipMeta: true,
+            }, signal))
+            if (!Array.isArray(grid?.headers) || !Array.isArray(grid?.rows)) throw new Error('Unexpected eRegisters event analytics response')
+            return [grid]
+        } catch (e: any) {
+            const status = e?.details?.httpStatusCode ?? e?.details?.status ?? e?.httpStatusCode ?? e?.status
+            const message = String(e?.details?.message ?? e?.message ?? '')
+            if (signal?.aborted || Number(status) !== 409 || !/limit|maximum|max number|too many|more than/i.test(message)) throw e
+            if (monthsHere.length > 1) {
+                const middle = Math.ceil(monthsHere.length / 2)
+                return [...await eventGrids(stage, items, monthsHere.slice(0, middle), facilities, unitDimension),
+                    ...await eventGrids(stage, items, monthsHere.slice(middle), facilities, unitDimension)]
+            }
+            if (facilities.length <= 1) throw e
+            const middle = Math.ceil(facilities.length / 2)
+            const left = facilities.slice(0, middle)
+            const right = facilities.slice(middle)
+            return [...await eventGrids(stage, items, monthsHere, left, `ou:${left.join(';')}`),
+                ...await eventGrids(stage, items, monthsHere, right, `ou:${right.join(';')}`)]
+        }
+    }
+    const emptyCounts = (): ServerCounts => ({ tests: {}, rdt: {}, bs: {}, pcr: {}, pos: {}, neg: {}, posRdt: {}, negRdt: {}, posBs: {}, negBs: {}, visits: {} })
+    let counts = emptyCounts()
+    let countsFailed = false
     let countsAsOf: string | null = null
     try {
-        const [tests, rdt, bs, pos, neg, visits, sys] = await Promise.all([
-            ev(STAGES.lab, [tt(`IN:${Object.keys(MALARIA_TESTS).join(';')}`)]),
-            ev(STAGES.lab, [tt('EQ:Malaria Test RDT')]),
-            ev(STAGES.lab, [tt('EQ:Malaria Test Microscopy Bs')]),
-            ev(STAGES.lab, [tt(`IN:${Object.keys(MALARIA_TESTS).join(';')}`), rs('LIKE:Positive')]),
-            ev(STAGES.lab, [tt(`IN:${Object.keys(MALARIA_TESTS).join(';')}`), rs('EQ:Negative')]),
-            ev(STAGES.visit, []),
+        const malariaType = `${testType}:IN:${Object.keys(MALARIA_TESTS).join(';')}`
+        const [tests, results, visits, sys] = await Promise.all([
+            eventGrids(STAGES.lab, [malariaType]),
+            eventGrids(STAGES.lab, [malariaType, result]),
+            eventGrids(STAGES.visit, []),
             get(eng, 'system/info', { fields: 'lastAnalyticsTableSuccess' }, signal).catch(() => null),
         ])
-        counts = { tests, rdt, bs, pos, neg, visits }
+        for (const g of tests) addLabCounts(g, counts, testType)
+        for (const g of results) addLabCounts(g, counts, testType, result)
+        for (const key of ['pos', 'neg'] as const) for (const [f, byMonth] of Object.entries(counts[key])) {
+            for (const m of Object.keys(byMonth)) {
+                if ((counts.pos[f]?.[m] ?? 0) + (counts.neg[f]?.[m] ?? 0) > (counts.tests[f]?.[m] ?? 0)) {
+                    throw new Error('eRegisters returned inconsistent laboratory analytics totals')
+                }
+            }
+        }
+        for (const g of visits) for (const [f, byMonth] of Object.entries(toCounts(g))) Object.assign(counts.visits[f] ??= {}, byMonth)
         countsAsOf = sys?.lastAnalyticsTableSuccess ? String(sys.lastAnalyticsTableSuccess).slice(0, 10) : null
     } catch (e: any) {
         if (signal?.aborted) throw e
-        warnings.push(`Summary counts could not be loaded from eRegisters (${e?.message || 'error'}). Districts without loaded patient records show no figures (—), not zero.`)
+        counts = emptyCounts()
+        countsFailed = true
+        warnings.push('Summary counts could not be loaded from eRegisters. Figures requiring summary counts are unavailable. Reload to retry.')
     }
     tick('Malaria test counts')
 
@@ -256,6 +303,7 @@ export async function loadDataset(eng: DataEngineLike, scope: UserScope, onProgr
     const stock: Dataset['stock'] = {}
     const stockIssues: Dataset['stockIssues'] = []
     const hmis105: Dataset['hmis105'] = {}
+    let stockFailed = false
     try {
         const g = await retry(() => get(eng, 'analytics', { dimension: [`dx:${STOCK_DX.map((x) => x[0]).join(';')};${HMIS105.commoditiesDataset}.ACTUAL_REPORTS;${HMIS105.confirmed}`, ou, pe], skipMeta: true }, signal))
         const t = toDxTable(g)
@@ -279,19 +327,27 @@ export async function loadDataset(eng: DataEngineLike, scope: UserScope, onProgr
             }
     } catch (e: any) {
         if (signal?.aborted) throw e
-        warnings.push('HMIS 105 stock data could not be loaded. Stock panels show "not reported".')
+        stockFailed = true
+        warnings.push('HMIS 105 stock data could not be loaded. Stock figures are unavailable. Reload to retry.')
     }
     tick('Stock reports')
 
-    const ds: Dataset = { months, units, root, patientDistricts: [], tests: [], meds: [], counts, countsAsOf, stock, stockIssues, hmis105, points, subcountyShapes: {}, today }
+    const patientRoots = scope.roots.filter((r) => r.level > 3 && !!units[r.id])
+    const ds: Dataset = { months, units, root, patientDistricts: [], patientRoots: patientRoots.map((r) => r.id), tests: [], meds: [], counts, countsFailed, countsAsOf, stock, stockFailed, stockIssues, hmis105, points, subcountyShapes: {}, today }
     const districts = Object.values(units).filter((u) => u.level === 3).map((u) => u.id)
-    const mode: LoadResult['mode'] = !opts.forceWide && districts.length <= STARTUP_PATIENT_DISTRICTS ? 'district' : 'wide'
+    const districtCount = new Set([...districts, ...patientRoots.map((r) => r.path?.split('/').filter(Boolean)[2] || r.id)]).size
+    const mode: LoadResult['mode'] = !opts.forceWide && districtCount <= STARTUP_PATIENT_DISTRICTS ? 'district' : 'wide'
     if (mode === 'district' && scope.patients) {
-        for (const d of districts) {
-            const rec = await loadDistrictRecords(eng, d, today, opts.cache || null, (label, f) => onProgress(step + f, steps + 1, `${label} · ${units[d].name}`), signal)
-            Object.assign(ds, addDistrict(ds, rec))
-            warnings.push(...rec.warnings)
-            ds.subcountyShapes = { ...ds.subcountyShapes, ...(await loadShapes(eng, d, signal)) }
+        for (const id of [...districts, ...patientRoots.map((r) => r.id)]) {
+            try {
+                const rec = await loadDistrictRecords(eng, id, today, opts.cache || null, (label, f) => onProgress(step + f, steps + 1, `${label} · ${units[id].name}`), signal)
+                Object.assign(ds, addDistrict(ds, rec))
+                warnings.push(...rec.warnings)
+            } catch (e) {
+                if (signal?.aborted) throw e
+                warnings.push(`Patient records for ${units[id].name} could not be loaded. Reload to retry.`)
+            }
+            ds.subcountyShapes = { ...ds.subcountyShapes, ...(await loadShapes(eng, id, signal)) }
         }
     }
     step = steps
@@ -301,16 +357,20 @@ export async function loadDataset(eng: DataEngineLike, scope: UserScope, onProgr
 
 /** A new dataset with one district's patient records added (replacing any earlier copy). */
 export function addDistrict(ds: Dataset, rec: DistrictRecords): Dataset {
+    if (!rec.complete) return ds
     const isIn = (ou: string) => {
         let u = ds.units[ou]
-        while (u && u.level > 3) u = ds.units[u.parent || '']
-        return u?.id === rec.district
+        while (u) {
+            if (u.id === rec.district) return true
+            u = ds.units[u.parent || '']
+        }
+        return false
     }
     return {
         ...ds,
         patientDistricts: [...new Set([...ds.patientDistricts, rec.district])],
-        tests: [...ds.tests.filter((t) => !isIn(t.ou)), ...rec.tests.filter((t) => ds.units[t.ou])],
-        meds: [...ds.meds.filter((m) => !isIn(m.ou)), ...rec.meds.filter((m) => ds.units[m.ou])],
+        tests: [...ds.tests.filter((t) => !isIn(t.ou)), ...rec.tests.filter((t) => isIn(t.ou))],
+        meds: [...ds.meds.filter((m) => !isIn(m.ou)), ...rec.meds.filter((m) => isIn(m.ou))],
     }
 }
 
@@ -326,7 +386,8 @@ export async function loadShapes(eng: DataEngineLike, district: string, signal?:
 }
 
 /** All events of one person (patient journey), on demand. Event envelopes only: no names or contact details. */
-export async function loadJourney(eng: DataEngineLike, person: string, signal?: AbortSignal): Promise<RawEvent[] & { stage?: string }[]> {
-    const r = await get(eng, 'tracker/events', { program: PROGRAM, trackedEntity: person, fields: 'event,programStage,orgUnit,occurredAt,dataValues[dataElement,value]', pageSize: 500 }, signal)
-    return (r?.instances ?? r?.events ?? []) as any
+export async function loadJourney(eng: DataEngineLike, person: string, signal?: AbortSignal): Promise<RawEvent[]> {
+    const r = await pullEvents(eng, { program: PROGRAM, trackedEntity: person, fields: 'event,programStage,orgUnit,occurredAt,dataValues[dataElement,value]' }, signal)
+    if (!r.complete) throw new Error('The complete patient journey could not be verified. Reopen the patient to retry.')
+    return r.rows
 }

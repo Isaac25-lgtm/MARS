@@ -271,13 +271,13 @@ export function VBars({ items, line }: { items: BarItem[]; line?: number }) {
 }
 
 /** Stacked monthly counts over the selected months (or the 12 months ending at the period end). */
-export function StackedMonths({ months, selected, series, colors, names, missing }: { months: string[]; selected: string[]; series: number[][]; colors: string[]; names: string[]; missing?: ReadonlySet<string> }) {
+export function StackedMonths({ months, selected, series, colors, names, missing }: { months: string[]; selected: string[]; series: (number | null)[][]; colors: string[]; names: string[]; missing?: ReadonlySet<string> }) {
     const tip = useTip()
     const W = 620
     const H = 230
     const pad = { l: 44, r: 10, t: 10, b: 26 }
     const sel = new Set(selected)
-    const tot = months.map((m, i) => missing?.has(m) ? 0 : series.reduce((a, s) => a + s[i], 0))
+    const tot = months.map((m, i) => missing?.has(m) ? 0 : series.reduce((a, s) => a + (s[i] ?? 0), 0))
     const nk = nice(Math.max(...tot, 1) * 1.02)
     const max = nk.top
     const bw = (W - pad.l - pad.r) / months.length
@@ -297,7 +297,7 @@ export function StackedMonths({ months, selected, series, colors, names, missing
                 const x0 = pad.l + i * bw + 3
                 const w = Math.max(2, bw - 6)
                 const on = sel.has(m)
-                const unavailable = missing?.has(m)
+                const unavailable = missing?.has(m) || series.every((s) => s[i] == null)
                 return (
                     <g key={m}>
                         <g

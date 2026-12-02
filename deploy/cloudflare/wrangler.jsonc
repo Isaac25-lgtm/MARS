@@ -1,7 +1,7 @@
 {
     // Hosted build of MARS: static app + narrow, read-only, same-origin gateway to eRegisters (see worker.js).
     // Switches (Cloudflare variables): MARS_IDENTIFIED=1 shows patient names (MoH hosting only); MARS_HMIS_CHECK=1 turns
-    // on the HMIS 105 comparison. Secret: DEEPSEEK_API_KEY enables Ask MARS AI answers.
+    // on the HMIS 105 comparison. Ask MARS answers locally in the browser.
     "name": "mars-dashboard",
     "main": "worker.js",
     "compatibility_date": "2026-11-27",
