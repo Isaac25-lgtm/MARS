@@ -1,0 +1,203 @@
+// Ask MARS: answers questions about the dashboard's figures for any place and period the account can see, and opens the
+// right page. Answers come from the calculation engine. When the hosted AI is configured, a question the rules cannot
+// answer is sent with verified aggregate facts only (never patient IDs); every line of the reply is checked.
+import { useEffect, useRef, useState } from 'react'
+import { askAI, aiAvailable } from '../ai/client'
+import { factTag, resolveFactLine } from '../ai/factReferences'
+import { REPEAT } from '../engine/engine'
+import { MON } from '../engine/periods'
+import type { Period } from '../engine/types'
+import { Rich } from './common'
+import { fint, fmt } from './format'
+import { CAUTION, findings, topFacilities } from './insights'
+import { useStore, type Page } from './store'
+
+const SUGG = ['How many tested positive again this month?', 'Which facilities have the most patients positive again?', 'Positivity last month', 'Is antimalarial resistance confirmed?', 'AL stock-outs', 'Tests with no result', 'Show me patient journeys']
+type Msg = { me: boolean; text: string; go?: { unit: string; page: Page } }
+const PAGE_NAME: Record<Page, string> = { overview: 'Overview', testing: 'Testing', repeats: 'Positive again', journeys: 'Patient journeys', treatment: 'Treatment & stock', map: 'Map', dq: 'Data quality', report: 'Report' }
+
+export default function Ask() {
+    const S = useStore()
+    const { eng, ds, P, M, CUR, st, select, go } = S
+    const [open, setOpen] = useState(false)
+    const [msgs, setMsgs] = useState<Msg[]>([])
+    const [q, setQ] = useState('')
+    const [busy, setBusy] = useState(false)
+    const body = useRef<HTMLDivElement>(null)
+    const inp = useRef<HTMLInputElement>(null)
+    useEffect(() => {
+        if (open && !msgs.length) setMsgs([{ me: false, text: `Hello. Ask me about malaria testing, patients who test positive again, treatment, stock or data quality for any place your eRegisters account can see. If you don't name a place or period I use the selected one (**${ds.units[st.unit]?.name}**, ${CUR.label}).` }])
+        if (open) inp.current?.focus()
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [open])
+    useEffect(() => body.current?.scrollTo({ top: body.current.scrollHeight }), [msgs])
+
+    const names = Object.values(ds.units)
+        .filter((u) => [2, 3, 5, 6].includes(u.level))
+        .map((u) => [u.id, u.name.toLowerCase().replace(/ (district|region|sub county|town council|division)$/, '')] as const)
+        .sort((a, b) => b[1].length - a[1].length)
+    const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const findUnit = (t: string): string | null => {
+        for (const [id, n] of names) if (n.length > 2 && new RegExp('\\b' + esc(n) + '\\b').test(t)) return id
+        return /\b(uganda|national|whole country)\b/.test(t) ? ds.root : null
+    }
+    const findPeriod = (t: string): Period | null => {
+        let m: RegExpMatchArray | null
+        if (/\b(all|overall|since july|so far)\b/.test(t)) return P.all
+        if (/\b(this|current) month\b/.test(t)) return P.m[0] || null
+        if (/\b(last|previous) month\b/.test(t)) return P.m[1] || P.m[0] || null
+        if (/\b(this|current) quarter\b/.test(t)) return P.q[0] || null
+        if (/\b(last|previous) quarter\b/.test(t)) return P.q[1] || null
+        if ((m = t.match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b(?:\s+(20\d\d))?/))) {
+            const mo = String(MON.findIndex((x) => x.toLowerCase() === m![1]) + 1).padStart(2, '0')
+            const hit = P.m.find((p) => p.id.slice(4) === mo && (!m![2] || p.id.startsWith(m![2])))
+            if (hit) return hit
+        }
+        return null
+    }
+
+    function answer(raw: string): Msg | null {
+        const t = ' ' + raw.toLowerCase().replace(/[?!,;]/g, ' ').replace(/\s+/g, ' ') + ' '
+        if (/^\s*(help|hi|hello|hey|what can you)/.test(t)) return { me: false, text: 'I answer questions about this dashboard\'s figures for any place and period you can see, and open the right page. Try a suggestion below.' }
+        if (/\b(dose|dosage|should i (give|treat)|prescribe|how to treat|clinical advice)\b/.test(t)) return { me: false, text: 'I only answer questions about the dashboard\'s data. For treatment guidance, use the Uganda Clinical Guidelines or ask a clinician.' }
+        if (/resistan|not working|stopped working|failing|failure/.test(t))
+            return { me: false, text: `MARS cannot confirm antimalarial resistance or treatment failure. It shows patients who test **positive again ${REPEAT.min}–${REPEAT.max} days** after an earlier positive, which can also be a new infection, a missed dose, or an RDT that stays positive after cure. ${CAUTION} Confirmation needs formal testing: therapeutic efficacy studies, molecular markers or laboratory investigation.`, go: { unit: st.unit, page: 'repeats' } }
+        const u = findUnit(t) || st.unit
+        const per = findPeriod(t) || CUR
+        const name = ds.units[u]?.name || ''
+        const where = `**${name}**, ${per.label}`
+        const PG: [Page, RegExp][] = [['journeys', /journey|history|timeline/], ['repeats', /again|repeat|return|came back|recurr|suspect/], ['treatment', /treat|antimalarial|\bal\b|artemether|lumefantrine|medicine|stock/], ['dq', /quality|no result|blank|duplicate|same.?day|missing/], ['map', /\bmaps?\b/], ['testing', /test|positiv|rdt|microscop|slide|b\/s/], ['overview', /overview|summary|home/]]
+        const topic = (PG.find(([, re]) => re.test(t)) || [null])[0]
+        if (/\b(open|go to|take me|show me|navigate)\b/.test(t) && topic) return { me: false, text: `Opening **${PAGE_NAME[topic]}** for ${where}.`, go: { unit: u, page: topic } }
+        const tt = eng.testing(u, per)
+        const p = eng.patients(u, per)
+        const needP = `Patient records for ${name} are not loaded yet: open the district to see this.`
+        if (/\b(which|where|most|highest|top|lowest)\b/.test(t) && /(facilit|place|sub.?count|district)/.test(t)) {
+            if (/again|repeat|return/.test(t)) {
+                if (!p) return { me: false, text: needP }
+                const top = topFacilities(eng, u, per, 5)
+                return { me: false, text: top.length ? `Most patients positive again in ${where}: ${top.map((f, i) => `${i + 1}. ${f.name} **${fint(f.n)}**`).join(' · ')}.` : `No patient tested positive again in ${where}.`, go: { unit: u, page: 'repeats' } }
+            }
+            const rows = eng.subunits(u).map((id) => ({ id, v: eng.testing(id, per) })).filter((r) => r.v.tests > 0)
+            const low = /lowest/.test(t)
+            rows.sort((a, b) => (low ? (a.v.positivity ?? 0) - (b.v.positivity ?? 0) : (b.v.positivity ?? 0) - (a.v.positivity ?? 0)))
+            return { me: false, text: `${low ? 'Lowest' : 'Highest'} test positivity in ${where}: ${rows.slice(0, 5).map((r, i) => `${i + 1}. ${ds.units[r.id].name} **${fmt(r.v.positivity)}%** (${fint(r.v.tests)} tests)`).join(' · ')}.`, go: { unit: u, page: 'testing' } }
+        }
+        if (topic === 'repeats' || topic === 'journeys') {
+            if (!p) return { me: false, text: needP }
+            return { me: false, text: `${where}: **${fint(p.suspectedPatients)}** people tested positive again ${REPEAT.min}–${REPEAT.max} days after an earlier positive (${fmt(p.suspectedPct)}% of ${fint(p.positivePatients)} people who tested positive). ${CAUTION}`, go: { unit: u, page: topic } }
+        }
+        if (topic === 'treatment') {
+            if (/stock/.test(t)) {
+                const s = eng.stock(u, per)
+                return { me: false, text: s.reporting ? `${where}: **${fint(s.out.al)}** of ${fint(s.reporting)} facilities that reported stock had AL stock-out days, **${fint(s.out.rdt)}** had RDT stock-out days and **${fint(s.out.art)}** artesunate.` : `No HMIS 105 stock reports for ${where}.`, go: { unit: u, page: 'treatment' } }
+            }
+            if (!p) return { me: false, text: needP }
+            return { me: false, text: `${where}: an antimalarial was recorded for **${fmt(p.treatedPct)}%** of positive visits; artemether/lumefantrine for **${fmt(p.alPct)}%**. A record shows what was entered, not that it was taken.`, go: { unit: u, page: 'treatment' } }
+        }
+        if (topic === 'dq') {
+            return { me: false, text: `${where}: **${fint(tt.blankOld)}** malaria tests have no result after 7 days${p ? `; **${fint(p.sameDay)}** same-day repeat visits are flagged as possible double entries` : ''}.`, go: { unit: u, page: 'dq' } }
+        }
+        if (topic === 'testing' || /malaria|cases?/.test(t)) {
+            return { me: false, text: `${where}: **${fint(tt.tests)}** malaria tests (${fmt(tt.rdtShare)}% RDT), **${fint(tt.pos)}** positive, positivity **${fmt(tt.positivity)}%**.`, go: { unit: u, page: 'testing' } }
+        }
+        return null
+    }
+
+    const send = async (text: string) => {
+        if (!text.trim()) return
+        let a: Msg | null = null
+        try {
+            a = answer(text)
+        } catch {
+            a = null
+        }
+        if (!a && (await aiAvailable())) {
+            setMsgs((m) => [...m, { me: true, text }])
+            setBusy(true)
+            try {
+                const facts = findings(eng, st.unit, CUR, M)
+                const r = await askAI(text, facts.map((f, i) => `${factTag(i)} ${f}`), ds.units[st.unit]?.name || '', CUR.label)
+                const lines = (r.answer || []).map((l) => resolveFactLine(String(l), facts))
+                const ok = lines.length && lines.every((l): l is string => l != null)
+                setMsgs((m) => [...m, { me: false, text: ok ? (lines as string[]).join(' ') : "I couldn't answer that from the dashboard's figures. Try naming a topic (testing, positive again, treatment, stock, data quality), a place and a period." }])
+            } catch {
+                setMsgs((m) => [...m, { me: false, text: 'Ask MARS is not available right now. Try one of the suggestions.' }])
+            } finally {
+                setBusy(false)
+            }
+            return
+        }
+        const msg = a || { me: false, text: "I didn't recognise a topic. Ask about testing, positivity, patients positive again, treatment, stock or data quality, and name a place or period if you like." }
+        setMsgs((m) => [...m, { me: true, text }, msg])
+        if (msg.go && /\b(open|go to|take me|show me|navigate)\b/i.test(text)) openTarget(msg.go)
+    }
+    const openTarget = (g: { unit: string; page: Page }) => {
+        if (g.unit !== st.unit) select(g.unit)
+        go(g.page)
+    }
+    return (
+        <>
+            {open && (
+                <div className="ask-panel" role="dialog" aria-label="Ask MARS">
+                    <div className="ask-hd">
+                        <span className="orb sm moh" aria-hidden="true">
+                            <img src="./moh-emblem.png" alt="" />
+                        </span>
+                        <div>
+                            <b>Ask MARS</b>
+                            <span>Ask about malaria data, then go straight to the page</span>
+                        </div>
+                        <button type="button" className="ask-x" aria-label="Close" onClick={() => setOpen(false)}>
+                            ×
+                        </button>
+                    </div>
+                    <div className="ask-body" ref={body} aria-live="polite">
+                        {msgs.map((m, i) => (
+                            <div key={i} className={`ask-m ${m.me ? 'me' : 'bot'}`}>
+                                {m.me ? m.text : <Rich text={m.text} />}
+                                {!m.me && m.go && (
+                                    <div className="ask-how">
+                                        <a className="ask-open" onClick={() => openTarget(m.go!)}>
+                                            Open in dashboard →
+                                        </a>
+                                    </div>
+                                )}
+                            </div>
+                        ))}
+                        {busy && <div className="ask-m bot muted">Thinking…</div>}
+                    </div>
+                    <div className="ask-sugg">
+                        {SUGG.map((s) => (
+                            <button key={s} type="button" onClick={() => void send(s)}>
+                                {s}
+                            </button>
+                        ))}
+                    </div>
+                    <form
+                        className="ask-in"
+                        onSubmit={(e) => {
+                            e.preventDefault()
+                            void send(q)
+                            setQ('')
+                        }}
+                    >
+                        <input ref={inp} type="text" placeholder="Ask about a place or period (no patient details)…" aria-label="Your question" autoComplete="off" value={q} onChange={(e) => setQ(e.target.value)} />
+                        <button type="submit" aria-label="Send">
+                            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                                <path fill="currentColor" d="M3 20.5 21 12 3 3.5l2.5 7L15 12l-9.5 1.5z" />
+                            </svg>
+                        </button>
+                    </form>
+                    <div className="ask-note">Answers use the dashboard figures your account can see. Patient details are never sent anywhere.</div>
+                </div>
+            )}
+            <button type="button" className={`ask-fab ${open ? 'on' : ''}`} aria-haspopup="dialog" onClick={() => setOpen(!open)}>
+                <span className="orb moh" aria-hidden="true">
+                    <img src="./moh-emblem.png" alt="" />
+                </span>
+                <span>Ask MARS</span>
+            </button>
+        </>
+    )
+}

@@ -1,0 +1,31 @@
+{
+  "name": "mars",
+  "version": "0.1.0",
+  "description": "MARS - Malaria Antimalarial Resistance Surveillance (Ministry of Health Uganda). DHIS2 App Platform app for eRegisters, with a read-only Cloudflare gateway.",
+  "license": "BSD-3-Clause",
+  "private": true,
+  "scripts": {
+    "start": "d2-app-scripts start",
+    "build": "d2-app-scripts build",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@dhis2/app-runtime": "^3.17.6",
+    "@dhis2/ui": "^10.22.0",
+    "docx": "^9.5.1",
+    "exceljs": "^4.4.0",
+    "html-to-image": "^1.11.13",
+    "pptxgenjs": "^4.0.1",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@dhis2/cli-app-scripts": "12.11.9",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "typescript": "^5.6.3",
+    "vitest": "^3.2.4"
+  }
+}

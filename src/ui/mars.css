@@ -1,0 +1,44 @@
+/* MARS additions on top of the MNCAH styles */
+.pagehead h2 .muted{font-weight:400;font-size:14px}
+.findings{margin:0;padding-left:18px;line-height:1.55;font-size:13.5px}.findings li{margin:3px 0}
+.caution{margin:6px 0 0;padding:7px 10px;border-radius:8px;background:#fff7e0;border:1px solid #f0d58a;color:#5a4300;font-size:12.5px}
+.note{font-size:12px;color:var(--ink2);margin:8px 0 0}
+.kpi .v{font-variant-numeric:tabular-nums}
+.click{cursor:pointer;color:#1f5c82;text-decoration:underline dotted}
+.mapwrap svg path:hover{stroke:#0b2545;stroke-width:2}
+.maplab{font-size:10px;fill:#0b2545;paint-order:stroke;stroke:#fff;stroke-width:3px;pointer-events:none}
+.insel{font-size:12px;padding:2px 6px;border-radius:6px;border:1px solid #c3cfdc;color:#0b2545}
+.signout{color:#ffd54d;text-decoration:none;font-weight:600}
+.signout:hover{text-decoration:underline}
+
+/* patient journeys */
+.journeys{display:grid;grid-template-columns:330px 1fr;gap:14px;align-items:start}
+@media (max-width:900px){.journeys{grid-template-columns:1fr}}
+.j-search{width:100%;padding:7px 9px;border:1px solid #c3cfdc;border-radius:8px;font:inherit;margin-bottom:8px}
+.j-list{list-style:none;margin:0;padding:0;max-height:620px;overflow:auto}
+.j-list li{padding:7px 9px;border-radius:8px;cursor:pointer;display:flex;flex-direction:column;border-bottom:1px solid #eef2f6}
+.j-list li span{font-size:12px;color:var(--ink2)}
+.j-list li:hover{background:#f2f6fa}.j-list li.on{background:#e3eef4;box-shadow:inset 3px 0 0 #1f5c82}
+.timeline{list-style:none;margin:6px 0 0;padding:0 0 0 18px;border-left:2px solid #d6e0ea}
+.timeline li{position:relative;padding:0 0 14px 14px;display:grid;grid-template-columns:110px 1fr;gap:10px}
+.timeline li:before{content:"";position:absolute;left:-25px;top:3px;width:12px;height:12px;border-radius:50%;background:#9fb7cc;border:2px solid #fff;box-shadow:0 0 0 1px #9fb7cc}
+.timeline li.pos:before{background:#c0392b;box-shadow:0 0 0 1px #c0392b}
+.t-date{font-weight:700;font-size:13px;color:#0b2545}
+.t-body{font-size:13px;line-height:1.5}
+.t-fac{color:var(--ink2);font-size:12px}
+.t-pos b{color:#c0392b}
+.t-meds{display:flex;flex-wrap:wrap;gap:5px;margin-top:3px}
+.t-meds span{font-size:11.5px;padding:1px 7px;border-radius:999px;background:#eef2f6;border:1px solid #dbe3ec}
+.t-meds span.am{background:#e6f4ea;border-color:#a9d6b5;font-weight:600}
+.t-flag{margin-top:4px;font-weight:700;color:#8a4b00}
+.t-flag.dq{color:#1f5c82}
+
+/* facility use grid */
+.usegrid td{width:34px;min-width:34px;height:18px;padding:0;border:2px solid #fff}
+.usegrid td.use-active{background:#1f5c82}.usegrid td.use-no-tests{background:#a9c9dd}.usegrid td.use-none{background:#f1f3f6}
+.usegrid td:first-child{width:auto;padding:2px 8px;border:0;white-space:nowrap}
+details summary{cursor:pointer;margin:8px 0;font-size:13px;color:#1f5c82}
+
+/* text columns read left to right; numbers stay right-aligned */
+.dt th:not(.r),.dt td:not(.r){text-align:left}
+.mini-tbl td:first-child,.mini-tbl th:first-child{text-align:left}

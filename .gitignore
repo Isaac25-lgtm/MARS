@@ -1,0 +1,18 @@
+node_modules/
+build/
+.d2/
+*.log
+.env*
+
+# MoH data: never commit real eHMIS extracts
+test/fixtures/
+deploy/cloudflare/public/
+deploy/cloudflare/node_modules/
+deploy/cloudflare/.wrangler/
+
+# validation toolkit output (may contain request logs)
+validation/evidence/
+validation/__pycache__/
+
+# local test output
+shots/

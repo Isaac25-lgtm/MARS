@@ -1,0 +1,129 @@
+// One report model for the selected place and period, computed from the same engine results as the screens. Word,
+// PowerPoint and Excel are generated from this model only, so the numbers in every file equal the numbers on screen.
+// Exports are aggregate by default: patients appear only as anonymous IDs, never names.
+import { anonId } from '../data/transform'
+import { REPEAT, type Engine } from '../engine/engine'
+import { dayLabel, mlab } from '../engine/periods'
+import type { Band, Period } from '../engine/types'
+import { fint, fmt } from '../ui/format'
+import { CAUTION, findings, SUSPECTED_DEF, unitRows } from '../ui/insights'
+
+export interface Cell {
+    v: string | number | null
+    band?: Band | null
+    bold?: boolean
+}
+export interface TableModel {
+    title: string
+    head: string[]
+    rows: Cell[][]
+    note?: string
+}
+export interface ChartModel {
+    title: string
+    kind: 'line' | 'bar'
+    categories: string[]
+    series: { name: string; values: (number | null)[] }[]
+    unit: string
+    target?: number
+}
+export interface IndicatorRow {
+    unit: string
+    indicator: string
+    numerator: number
+    denominator: number
+    multiplier: number
+    value: number | null
+    band: string
+}
+export interface SectionModel {
+    page: string
+    title: string
+    unit: string
+    period: string
+    comparison: string | null
+    generatedBy: string
+    generatedAt: string
+    kpis: { label: string; value: string; band: Band; sub: string }[]
+    tables: TableModel[]
+    charts: ChartModel[]
+    findings: { heading: string; items: string[] }[]
+    notes: string[]
+    indicators: IndicatorRow[]
+    mapSvg?: string
+}
+
+export const NOTES = [
+    'Source: eRegisters (DHIS2), read live and read-only with the user\'s own eRegisters permissions. Data start in July 2026.',
+    'A malaria positive is a malaria test (RDT, microscopy or PCR) with a positive result. Tests recorded under the same clinic visit count as one positive visit.',
+    `"Positive again": ${SUSPECTED_DEF}. ${CAUTION}`,
+    'Positivity counts only tests with a result. Tests with no result after 7 days are listed as a data issue, never as negative.',
+    'An antimalarial is "recorded" when it is entered on the same clinic visit as the positive test. A record shows what was entered, not that it was taken. Medicine batches are not recorded in eRegisters.',
+    'Two or more separate visits by one patient on the same day are flagged as possible double entries and never counted as a repeat positive.',
+    'Stock: HMIS 105 monthly reports. Facilities that did not report are "not reported", never "in stock". Impossible values (more stock-out days than the month has) are excluded and listed.',
+]
+
+export function buildReport(eng: Engine, unit: string, per: Period, M: string[], user: string): SectionModel {
+    const ds = eng.ds
+    const name = ds.units[unit]?.name || unit
+    const t = eng.testing(unit, per)
+    const p = eng.patients(unit, per)
+    const s = eng.stock(unit, per)
+    const m: SectionModel = {
+        page: 'report',
+        title: 'MARS — malaria surveillance report',
+        unit: name,
+        period: per.label,
+        comparison: null,
+        generatedBy: user,
+        generatedAt: new Date().toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }),
+        kpis: [
+            { label: 'Malaria tests', value: fint(t.tests), band: 'N', sub: `${fmt(t.rdtShare)}% RDT` },
+            { label: 'Positive tests', value: fint(t.pos), band: 'N', sub: `${fmt(t.positivity)}% positivity` },
+            { label: 'People who tested positive', value: p ? fint(p.positivePatients) : '—', band: 'N', sub: p ? `${fint(p.encounters)} positive visits` : 'patient records not loaded' },
+            { label: `Positive again (${REPEAT.min}–${REPEAT.max} days)`, value: p ? fint(p.suspectedPatients) : '—', band: 'N', sub: p ? `${fmt(p.suspectedPct)}% of people positive` : '' },
+            { label: 'Antimalarial recorded', value: p?.treatedPct != null ? `${fmt(p.treatedPct)}%` : '—', band: 'N', sub: p ? `AL ${fmt(p.alPct)}%` : '' },
+            { label: 'Facilities with AL stock-outs', value: s.reporting ? fint(s.out.al) : '—', band: 'N', sub: s.reporting ? `of ${fint(s.reporting)} reporting` : 'no reports' },
+        ],
+        tables: [],
+        charts: [],
+        findings: [{ heading: 'Key findings', items: findings(eng, unit, per, M) }],
+        notes: NOTES,
+        indicators: [],
+    }
+    const months = M.filter((x) => per.months.includes(x))
+    const mon = months.map((x) => ({ x, t: eng.testing(unit, { id: x, label: x, months: [x] }), p: eng.patients(unit, { id: x, label: x, months: [x] }) }))
+    m.tables.push({
+        title: `Malaria testing by month — ${name}`,
+        head: ['Month', 'Malaria tests', 'RDT', 'Microscopy', 'Positive', 'Positivity %', 'Positive again', 'Antimalarial recorded %'],
+        rows: mon.map((r) => [{ v: mlab(r.x) }, { v: r.t.tests }, { v: r.t.rdt }, { v: r.t.bs }, { v: r.t.pos }, { v: r.t.positivity }, { v: r.p ? r.p.suspectedPatients : null }, { v: r.p?.treatedPct ?? null }]),
+    })
+    m.charts.push({ title: 'Malaria test positivity by month', kind: 'line', categories: mon.map((r) => mlab(r.x)), series: [{ name, values: mon.map((r) => r.t.positivity) }], unit: '%' })
+    m.charts.push({ title: 'Positive malaria tests by month', kind: 'bar', categories: mon.map((r) => mlab(r.x)), series: [{ name: 'Positive', values: mon.map((r) => r.t.pos) }], unit: '' })
+    const subs = eng.subunits(unit)
+    if (subs.length) {
+        const rows = unitRows(eng, subs, per).filter((r) => r.tests > 0)
+        m.tables.push({
+            title: `By place — ${name}`,
+            head: ['Place', 'Malaria tests', 'Positive', 'Positivity %', 'RDT share %', 'Positive again', 'Antimalarial recorded %', 'No result after 7 days'],
+            rows: rows.map((r) => [{ v: r.name }, { v: r.tests }, { v: r.pos }, { v: r.positivity }, { v: r.rdtShare }, { v: r.suspected }, { v: r.treatedPct }, { v: r.blankOld, band: r.blankOld ? 'B' : null }]),
+        })
+    }
+    if (p) {
+        const pairs = eng.repeatsIn(unit, per).sort((a, b) => b.second.d.localeCompare(a.second.d))
+        m.tables.push({
+            title: `Patients positive again within ${REPEAT.min}–${REPEAT.max} days (anonymous IDs)`,
+            head: ['Patient', 'Health facility', 'First positive', 'Positive again', 'Days apart', 'Antimalarial at first visit'],
+            rows: pairs.slice(0, 500).map((r) => [{ v: anonId(r.p) }, { v: ds.units[r.second.ou]?.name || '' }, { v: dayLabel(r.first.d) }, { v: dayLabel(r.second.d) }, { v: r.gap }, { v: r.first.antimalarial ? r.first.meds.join(', ') : 'not recorded' }]),
+            note: CAUTION,
+        })
+        const mix = eng.medicineMix(unit, per)
+        if (mix.length) m.tables.push({ title: 'Antimalarials given', head: ['Medicine', 'Records'], rows: mix.map((x) => [{ v: x.label }, { v: x.n }]) })
+    }
+    return m
+}
+
+/** Cells: numbers with decimals show one decimal; counts show as integers. */
+export const fmtCell = (v: Cell['v'], _band?: Band | null): string => (v == null ? '—' : typeof v === 'number' ? (Number.isInteger(v) ? fint(v) : fmt(v)) : v)
+export const BAND_HEX: Record<string, string> = { G: '16A116', Y: 'FFF200', R: 'E31A1C', B: '1F78D1', N: 'EEF1F5' }
+export const BAND_TEXT = (b?: string | null) => (b === 'G' || b === 'R' || b === 'B' ? 'FFFFFF' : '0B0B0B')

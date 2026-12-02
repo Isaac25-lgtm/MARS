@@ -1,0 +1,68 @@
+// Small building blocks shared by the pages.
+import type { ReactNode } from 'react'
+import { mlab, mshort } from '../engine/periods'
+import type { Period } from '../engine/types'
+import { CAUTION } from './insights'
+import { Rich } from './rich'
+import { useStore, type Page } from './store'
+import { useTip } from './Tip'
+export { Rich }
+
+export type MonthPer = Period & { short: string }
+export const monthPers = (M: string[]): MonthPer[] => M.map((m) => ({ id: m, label: mlab(m), months: [m], short: mshort(m) }))
+
+export function PageHead({ title, lede, children }: { title: string; lede?: ReactNode; children?: ReactNode }) {
+    const { ds, st, CUR } = useStore()
+    return (
+        <div className="pagehead">
+            <h2>
+                {title} <span className="muted">· {ds.units[st.unit]?.name} · {CUR.label}</span>
+            </h2>
+            {lede && <p className="lede">{lede}</p>}
+            {children}
+        </div>
+    )
+}
+
+export function Kpi({ label, value, sub, page, tone = 'N', tip }: { label: string; value: string; sub?: ReactNode; page?: Page; tone?: 'N' | 'B'; tip?: ReactNode }) {
+    const { go } = useStore()
+    const t = useTip()
+    const tp = tip ? t(tip) : null
+    return (
+        <a
+            className={`kpi c-${tone}`}
+            href={page ? `#/${page}` : undefined}
+            onMouseMove={tp?.onMouseMove}
+            onMouseLeave={tp?.onMouseLeave}
+            onClick={(e) => {
+                e.preventDefault()
+                if (page) go(page)
+                else tp?.onClick(e)
+            }}
+        >
+            <div>
+                <div className="k">{label}</div>
+                <div className="v">{value}</div>
+                {sub && <div className="d">{sub}</div>}
+            </div>
+        </a>
+    )
+}
+
+export function Findings({ items }: { items: string[] }) {
+    return (
+        <ul className="findings">
+            {items.map((x, i) => (
+                <li key={i}>
+                    <Rich text={x} />
+                </li>
+            ))}
+        </ul>
+    )
+}
+
+export const Caution = () => <p className="caution">{CAUTION}</p>
+
+export function Empty({ children }: { children: ReactNode }) {
+    return <p className="muted">{children}</p>
+}

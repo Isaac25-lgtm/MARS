@@ -1,0 +1,104 @@
+// Pure transformations from eRegisters API responses to MARS records. No network here (unit-tested).
+// Only the fields MARS needs are kept; every other value in a response is dropped on arrival.
+import { classifyResult, DE, MALARIA_TESTS, ANTIMALARIALS } from '../config/eregisters'
+import type { CountTable, Med, OrgUnit, Test } from '../engine/types'
+
+export interface RawEvent {
+    event: string
+    trackedEntity?: string
+    orgUnit: string
+    occurredAt?: string
+    dataValues?: { dataElement: string; value?: string }[]
+}
+
+const values = (e: RawEvent): Record<string, string | undefined> => {
+    const out: Record<string, string | undefined> = {}
+    for (const d of e.dataValues || []) out[d.dataElement] = d.value
+    return out
+}
+const day = (s?: string): string | null => (s && /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : null)
+const num = (s?: string): number | null => (s == null || s === '' || !Number.isFinite(+s) ? null : +s)
+
+/** A laboratory record becomes a Test only if its test type is a malaria test. */
+export function toTest(e: RawEvent): Test | null {
+    const dv = values(e)
+    const m = MALARIA_TESTS[(dv[DE.testType] || '').trim()]
+    const d = day(e.occurredAt)
+    if (!m || !d || !e.trackedEntity) return null
+    const { r, species } = classifyResult(dv[DE.result])
+    const t: Test = { id: e.event, p: e.trackedEntity, ou: e.orgUnit, d, m, r, v: dv[DE.parent]?.trim() || null }
+    if (species) t.sp = species
+    return t
+}
+
+/** A medicine record becomes a Med only if it is an antimalarial. */
+export function toMed(e: RawEvent): Med | null {
+    const dv = values(e)
+    const code = (dv[DE.medicine] || '').trim()
+    const d = day(e.occurredAt)
+    if (!ANTIMALARIALS[code] || !d || !e.trackedEntity) return null
+    return { id: e.event, p: e.trackedEntity, ou: e.orgUnit, d, v: dv[DE.parent]?.trim() || null, code, qty: num(dv[DE.qtyGiven]), qtyRx: num(dv[DE.qtyPrescribed]) }
+}
+
+export interface AnalyticsGrid {
+    headers: { name: string }[]
+    rows: string[][]
+}
+
+/** Event-analytics rows (ou, pe, value) -> facility -> month -> count. */
+export function toCounts(g: AnalyticsGrid | null | undefined): CountTable {
+    const out: CountTable = {}
+    if (!g?.rows) return out
+    const H = g.headers.map((h) => h.name)
+    const [io, ip, iv] = [H.indexOf('ou'), H.indexOf('pe'), H.indexOf('value')]
+    for (const r of g.rows) {
+        const v = Math.round(parseFloat(r[iv]))
+        if (!Number.isFinite(v)) continue
+        ;(out[r[io]] = out[r[io]] || {})[r[ip]] = (out[r[io]]?.[r[ip]] || 0) + v
+    }
+    return out
+}
+
+/** Aggregate analytics rows (dx, ou, pe, value) -> facility -> month -> dx -> value. */
+export function toDxTable(g: AnalyticsGrid | null | undefined): Record<string, Record<string, Record<string, number>>> {
+    const out: Record<string, Record<string, Record<string, number>>> = {}
+    if (!g?.rows) return out
+    const H = g.headers.map((h) => h.name)
+    const [id, io, ip, iv] = [H.indexOf('dx'), H.indexOf('ou'), H.indexOf('pe'), H.indexOf('value')]
+    for (const r of g.rows) {
+        const v = parseFloat(r[iv])
+        if (!Number.isFinite(v)) continue
+        const f = (out[r[io]] = out[r[io]] || {})
+        ;(f[r[ip]] = f[r[ip]] || {})[r[id]] = v
+    }
+    return out
+}
+
+/** Org units from the API -> the dashboard's tree, with children lists. */
+export function buildUnits(rows: { id: string; name: string; level: number; parent?: { id: string } | null }[]): Record<string, OrgUnit> {
+    const units: Record<string, OrgUnit> = {}
+    for (const r of rows) units[r.id] = { id: r.id, name: String(r.name).trim(), level: r.level, parent: r.parent?.id || null, children: [] }
+    for (const u of Object.values(units)) if (u.parent && units[u.parent]) units[u.parent].children.push(u.id)
+    for (const u of Object.values(units)) u.children.sort((a, b) => units[a].name.localeCompare(units[b].name))
+    return units
+}
+
+/** Anonymous patient ID shown on screen: stable, short, not the eRegisters reference. 40-bit, collision-safe for 10^5 people. */
+export function anonId(p: string): string {
+    let h1 = 0x811c9dc5
+    let h2 = 0x01000193
+    for (let i = 0; i < p.length; i++) {
+        const c = p.charCodeAt(i)
+        h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0
+        h2 = Math.imul(h2 ^ c, 0x5bd1e995) >>> 0
+        h2 = (h2 ^ (h2 >>> 13)) >>> 0
+    }
+    const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+    let x = BigInt(h1) * 4294967296n + BigInt(h2)
+    let s = ''
+    for (let i = 0; i < 8; i++) {
+        s += A[Number(x % 32n)]
+        x /= 32n
+    }
+    return 'MARS-' + s
+}

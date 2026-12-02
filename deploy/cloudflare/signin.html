@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Sign in · MARS · Ministry of Health Uganda</title>
+<link rel="icon" href="/favicon-32x32.png">
+<link rel="manifest" href="/manifest.json" crossorigin="use-credentials">
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+<meta name="theme-color" content="#123630">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="MARS">
+<style>
+:root{--g1:#0f2b28;--g2:#173f3a;--g3:#22564e;--gold:#d9b25f;--gold2:#e8cf8f;--ink:#1b2733;--muted:#5b6b7d}
+*{box-sizing:border-box}html,body{height:100%;margin:0;color-scheme:light}
+body{font-family:"Segoe UI",Roboto,system-ui,-apple-system,sans-serif;color:var(--ink);background:#0f2b28;--old-bg:radial-gradient(1200px 700px at 85% -10%,rgba(217,178,95,.22),transparent 60%),radial-gradient(900px 600px at -10% 110%,rgba(34,86,78,.55),transparent 60%),linear-gradient(160deg,var(--g1) 0%,var(--g2) 55%,#1b4741 100%);display:flex;flex-direction:column;min-height:100vh}
+.flag{height:6px;background:linear-gradient(90deg,#000 0 33.3%,#fcdc04 33.3% 66.6%,#d90000 66.6%)}
+.wrap{flex:1;display:grid;grid-template-columns:1.05fr .95fr;max-width:1120px;width:100%;margin:0 auto;padding:48px 28px;gap:48px;align-items:center}
+.hero{color:#e8efea}
+.badge{display:inline-flex;align-items:center;gap:10px;font-size:12.5px;letter-spacing:1.2px;text-transform:uppercase;color:var(--gold2);font-weight:600}
+.badge i{width:30px;height:20px;border-radius:3px;background:linear-gradient(180deg,#000 0 16.6%,#fcdc04 16.6% 33.3%,#d90000 33.3% 50%,#000 50% 66.6%,#fcdc04 66.6% 83.3%,#d90000 83.3% 100%)}
+h1{font-size:40px;line-height:1.12;margin:16px 0 12px;color:#fff;font-weight:700;letter-spacing:-.4px}
+h1 span{color:var(--gold)}
+.lead{font-size:16.5px;line-height:1.6;color:#cfe0d9;max-width:520px;margin:0 0 26px}
+.pills{display:flex;flex-wrap:wrap;gap:8px}.pills span{font-size:12.5px;padding:6px 12px;border-radius:999px;background:rgba(255,255,255,.08);border:1px solid rgba(232,207,143,.28);color:#e8efea}
+.card{background:#fff;border-radius:18px;box-shadow:0 30px 80px rgba(0,0,0,.35);padding:30px 30px 24px;position:relative;overflow:hidden}
+.card:before{content:"";position:absolute;left:0;right:0;top:0;height:5px;background:linear-gradient(90deg,#000 0 33.3%,#fcdc04 33.3% 66.6%,#d90000 66.6%)}
+.moh{display:block;height:132px;width:auto;margin:-6px auto 8px}
+.card h2{margin:0 0 4px;font-size:22px;color:var(--g2)}
+.card p.sub{margin:0 0 20px;color:var(--muted);font-size:14px}
+label{display:block;font-size:13px;font-weight:600;color:#33414f;margin:14px 0 6px}
+.field{position:relative}
+.field>svg{position:absolute;left:12px;top:50%;transform:translateY(-50%);color:#8a98a6}
+input{width:100%;height:46px;border:1.5px solid #cfd8e2;border-radius:11px;padding:0 44px 0 40px;font-size:15px;font-family:inherit;color:var(--ink);background:#fbfcfd;transition:border-color .15s,box-shadow .15s}
+input:focus{outline:none;border-color:var(--g3);box-shadow:0 0 0 4px rgba(34,86,78,.15);background:#fff}
+.eye{position:absolute;right:8px;top:50%;transform:translateY(-50%);background:none;border:0;color:#6b7a89;cursor:pointer;padding:6px;border-radius:8px}
+.eye:hover{background:#eef2f5}
+button.go{margin-top:22px;width:100%;height:48px;border:0;border-radius:12px;font-size:15.5px;font-weight:700;font-family:inherit;color:#1b2a22;background:linear-gradient(90deg,#e0bd6c,#c9a04a);box-shadow:0 8px 20px rgba(201,160,74,.35);cursor:pointer;transition:transform .1s,filter .15s}
+button.go:hover{filter:brightness(1.04)}button.go:active{transform:translateY(1px)}button.go:disabled{opacity:.7;cursor:progress}
+.msg{display:none;margin-top:14px;padding:10px 12px;border-radius:10px;font-size:13.5px;line-height:1.45}
+.msg.err{display:block;background:#fff1f0;border:1px solid #f1b5ad;color:#9b2c1f}
+.msg.info{display:block;background:#eef6f3;border:1px solid #bfdcd1;color:#1f5f55}
+.priv{margin-top:18px;padding-top:14px;border-top:1px solid #edf1f4;font-size:12px;color:var(--muted);line-height:1.5;display:flex;gap:8px}
+.priv svg{flex:none;color:var(--g3);margin-top:1px}
+#tf{display:none}
+/* ---- rotating photo background: slow crossfade + gentle zoom, dark-green overlay keeps text readable ---- */
+.bg{position:fixed;inset:0;z-index:-1;overflow:hidden;background:#0f2b28}
+.bg .sl{position:absolute;inset:-3%;background-size:cover;background-position:center;opacity:0;transition:opacity 2.2s ease-in-out;will-change:opacity,transform}
+.bg .sl.on{opacity:1;animation:kb 14s ease-out forwards}
+@keyframes kb{from{transform:scale(1.02)}to{transform:scale(1.12) translate(-1.5%,-1%)}}
+.bg:after{content:"";position:absolute;inset:0;background:linear-gradient(100deg,rgba(8,28,25,.90) 0%,rgba(12,40,36,.78) 38%,rgba(15,43,40,.42) 72%,rgba(15,43,40,.30) 100%),radial-gradient(900px 600px at 85% -10%,rgba(217,178,95,.18),transparent 60%)}
+.credit{position:fixed;right:10px;bottom:6px;z-index:1;font-size:10.5px;color:rgba(232,239,234,.7)}
+.credit a{color:inherit}
+@media (max-width:880px){.bg:after{background:linear-gradient(180deg,rgba(8,28,25,.80) 0%,rgba(12,40,36,.55) 40%,rgba(12,40,36,.72) 100%)}}
+@media (prefers-reduced-motion:reduce){.bg .sl.on{animation:none}.bg .sl{transition-duration:.8s}}
+.inst{display:none;position:fixed;left:12px;right:12px;top:12px;z-index:9;max-width:560px;margin:0 auto;align-items:center;gap:12px;padding:10px 12px;background:#123630;color:#fff;border:1px solid #d9b25f;border-radius:14px;box-shadow:0 12px 30px rgba(0,0,0,.35);font-size:13px;line-height:1.35}
+.inst.on{display:flex;animation:instdrop .35s ease-out}@keyframes instdrop{from{transform:translateY(-130%);opacity:0}to{transform:none;opacity:1}}.inst img{border-radius:9px;flex:none}.inst div{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}.inst b{font-size:14.5px;color:#ffe08a}
+.inst .inst-go{background:linear-gradient(90deg,#e0bd6c,#c9a04a);color:#1b2a22;border:0;border-radius:10px;font-weight:800;padding:9px 14px;font-size:14px;cursor:pointer;flex:none}
+.inst .inst-x{background:none;border:0;color:#cfe0d9;font-size:22px;cursor:pointer;flex:none}
+.shared{display:flex;gap:8px;align-items:center;font-weight:500;font-size:12.5px;color:#5b6b7d;margin:14px 0 0}.shared input{width:auto;height:auto}
+footer{color:#9fbcb3;font-size:12px;text-align:center;padding:16px}
+@media (max-width:880px){.wrap{grid-template-columns:1fr;padding:26px 16px 10px;gap:22px}h1{font-size:28px}.lead{font-size:15px;margin-bottom:16px}.pills{display:none}.card{padding:24px 20px 18px}}
+</style>
+</head>
+<body>
+<div class="bg" id="bg" aria-hidden="true"></div>
+<div class="flag" aria-hidden="true"></div>
+<main class="wrap">
+  <section class="hero">
+    <div class="badge"><i aria-hidden="true"></i>Ministry of Health · Uganda</div>
+    <h1>MARS <span>Malaria</span> Surveillance</h1>
+    <p class="lead">Malaria Antimalarial Resistance Surveillance: malaria testing, patients who test positive again, treatment and stock for the places you are responsible for, live from eRegisters.</p>
+    <div class="pills"><span>Malaria testing</span><span>Positive again</span><span>Patient journeys</span><span>Treatment &amp; stock</span><span>Maps</span><span>Data quality</span></div>
+  </section>
+  <section class="card" aria-labelledby="t">
+    <img class="moh" src="/moh-logo.png" alt="The Republic of Uganda — Ministry of Health" width="132" height="162">
+    <h2 id="t">Sign in</h2>
+    <p class="sub">Use your eRegisters username and password. You will see the places your account is permitted to see.</p>
+    <form id="f" method="post" action="/signin.html" novalidate>
+      <label for="u">Username</label>
+      <div class="field"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M4 21a8 8 0 0 1 16 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        <input id="u" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required></div>
+      <label for="p">Password</label>
+      <div class="field"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8 11V8a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
+        <input id="p" name="password" type="password" autocomplete="current-password" required>
+        <button type="button" class="eye" id="eye" aria-label="Show password"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></button></div>
+      <div id="tf"><label for="c">Two-factor code</label>
+        <div class="field"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="3" width="12" height="18" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11 18h2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          <input id="c" name="code" inputmode="numeric" autocomplete="one-time-code"></div></div>
+      <label class="shared"><input type="checkbox" id="shared"> This is a shared computer (do not keep patient records on it)</label>
+      <button class="go" id="go" type="submit" disabled>Sign in</button>
+      <noscript><p class="msg err" style="display:block">Sign-in needs JavaScript. Please enable it in your browser.</p></noscript>
+      <div class="msg" id="m" role="alert" aria-live="polite"></div>
+    </form>
+    <div class="priv"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M9 12l2 2 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      <span>Your password is sent only to eRegisters to start your session; this site does not store it. MARS only reads data and cannot change anything in eRegisters.</span></div>
+  </section>
+</main>
+<div class="inst" id="inst" role="region" aria-label="Install the app"><img src="/android-chrome-192x192.png" alt="" width="36" height="36"><div><b>Install the MARS app</b><span id="insttxt">Open it from your home screen like any other app.</span></div><button type="button" class="inst-go" id="instgo">Install</button><button type="button" class="inst-x" id="instx" aria-label="Not now">&times;</button></div>
+<div class="credit">Photos: <a href="https://www.pexels.com/license/" target="_blank" rel="noopener">Pexels</a> (incl. Speak Media Uganda)</div>
+<footer>Ministry of Health · Uganda — MARS proof of concept · Data: eRegisters (DHIS2)</footer>
+<script>
+(function () {
+  // rotating background photos: each image is fetched only shortly before it is shown (mobile data friendly)
+  var pics = [['/bg/1.jpg','50% 30%'],['/bg/2.jpg','40% 40%'],['/bg/3.jpg','55% 45%'],['/bg/4.jpg','50% 25%'],['/bg/5.jpg','60% 40%'],['/bg/6.jpg','50% 50%'],['/bg/7.jpg','55% 45%']];
+  var bg = document.getElementById('bg'), slides = [], i = 0;
+  pics.forEach(function (p) { var d = document.createElement('div'); d.className = 'sl'; d.style.backgroundPosition = p[1]; bg.appendChild(d); slides.push(d); });
+  function load(k, cb) { var s = slides[k]; if (s.dataset.ok) return cb && cb(); var im = new Image(); im.onload = function () { s.style.backgroundImage = 'url(' + pics[k][0] + ')'; s.dataset.ok = 1; cb && cb(); }; im.onerror = function () { cb && cb(); }; im.src = pics[k][0]; }
+  function show(k) { slides.forEach(function (s, j) { if (j === k) { s.classList.remove('on'); void s.offsetWidth; s.classList.add('on'); } else s.classList.remove('on'); }); load((k + 1) % slides.length); }
+  load(0, function () { show(0); });
+  setInterval(function () { if (document.hidden) return; var n = (i + 1) % slides.length; load(n, function () { i = n; show(i); }); }, 7000);
+})();
+(function () {
+  // install prompt on every browser visit (not inside the installed app)
+  var bar = document.getElementById('inst'), txt = document.getElementById('insttxt'), deferred = null;
+  var standalone = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+  var ua = navigator.userAgent;
+  var how = /iPhone|iPad|iPod/i.test(ua) ? 'On iPhone/iPad: tap Share, then "Add to Home Screen".'
+    : /Android/i.test(ua) ? 'On Android: open the browser menu (\u22ee) and tap "Install app" or "Add to Home screen". If it is already installed, open it from your home screen.'
+    : 'On a computer: click the install icon in the address bar, or the browser menu > "Install".';
+  window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); deferred = e; if (!standalone) bar.className = 'inst on'; });
+  window.addEventListener('appinstalled', function () { bar.className = 'inst'; });
+  if (!standalone) setTimeout(function () { bar.className = 'inst on'; }, 800);
+  document.getElementById('instx').onclick = function () { bar.className = 'inst'; };
+  document.getElementById('instgo').onclick = function () {
+    if (deferred) { deferred.prompt(); deferred.userChoice.then(function (r) { if (r.outcome === 'accepted') bar.className = 'inst'; deferred = null; }); }
+    else txt.textContent = how;
+  };
+})();
+(function () {
+  var f = document.getElementById('f'), u = document.getElementById('u'), p = document.getElementById('p'), c = document.getElementById('c'),
+      tf = document.getElementById('tf'), go = document.getElementById('go'), m = document.getElementById('m');
+  u.focus();
+  document.getElementById('eye').onclick = function () {
+    p.type = p.type === 'password' ? 'text' : 'password';
+    this.setAttribute('aria-label', p.type === 'password' ? 'Show password' : 'Hide password');
+  };
+  function say(t, kind) { m.className = 'msg ' + (kind || 'err'); m.textContent = t; }
+  // Saved logins (Google Password Manager / the browser's own): offer the account chooser on arrival, and offer to save
+  // the login after a successful sign-in. The password goes only to eRegisters; the browser stores it, not this site.
+  var PC = window.PasswordCredential && navigator.credentials;
+  function remember(id, pw) {
+    if (!PC) return Promise.resolve();
+    try {
+      var cr = new window.PasswordCredential({ id: id, password: pw, name: id });
+      return Promise.race([navigator.credentials.store(cr), new Promise(function (r) { setTimeout(r, 2500); })]).catch(function () {});
+    } catch (e) { return Promise.resolve(); }
+  }
+  if (PC) {
+    navigator.credentials.get({ password: true, mediation: 'required' }).then(function (cr) {
+      if (cr && cr.password) {
+        u.value = cr.id; p.value = cr.password;
+        if (f.requestSubmit) f.requestSubmit(); else go.click();
+      }
+    }).catch(function () {});
+  }
+  var MSG = {
+    ACCOUNT_LOCKED: 'This account is temporarily locked after too many attempts. Please try again later or contact your eRegisters administrator.',
+    ACCOUNT_DISABLED: 'This eRegisters account is disabled. Contact your eRegisters administrator.',
+    ACCOUNT_EXPIRED: 'This eRegisters account has expired. Contact your eRegisters administrator.',
+    PASSWORD_EXPIRED: 'Your eRegisters password has expired. Please change it in eRegisters, then sign in here.'
+  };
+  go.disabled = false; // the handler below is attached: safe to submit
+  f.onsubmit = function (e) {
+    e.preventDefault();
+    if (!u.value.trim() || !p.value) { say('Enter your username and password.'); return; }
+    go.disabled = true; go.textContent = 'Signing in…'; m.className = 'msg';
+    var body = { username: u.value.trim(), password: p.value };
+    if (c.value.trim()) body.twoFactorCode = c.value.trim();
+    fetch('/api/auth/login', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, status: r.status, j: j }; }); })
+      .then(function (x) {
+        var st = (x.j && x.j.loginStatus) || '';
+        if (x.ok && st === 'SUCCESS') { say('Signed in. Opening MARS…', 'info'); try { if (document.getElementById('shared').checked) localStorage.setItem('mars-shared', '1'); else localStorage.removeItem('mars-shared'); } catch (e) {} remember(body.username, body.password).then(function () { location.replace('/'); }); return; }
+        if (/TWO_FACTOR/.test(st)) {
+          tf.style.display = 'block'; c.focus();
+          say(/INCORRECT/.test(st) && c.value ? 'The two-factor code is not correct.' : 'Enter the two-factor code from your authenticator app or email.', /INCORRECT/.test(st) && c.value ? 'err' : 'info');
+        } else if (MSG[st]) say(MSG[st]);
+        else if (x.status === 401 || x.status === 400) { say('Incorrect username or password.'); p.select(); }
+        else say('eRegisters could not be reached right now. Please try again in a moment.');
+        go.disabled = false; go.textContent = 'Sign in';
+      })
+      .catch(function () { say('eRegisters could not be reached right now. Please check your connection and try again.'); go.disabled = false; go.textContent = 'Sign in'; });
+  };
+})();
+</script>
+</body>
+</html>

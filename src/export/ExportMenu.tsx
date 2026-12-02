@@ -1,0 +1,86 @@
+import { useEffect, useRef, useState } from 'react'
+import { nodeToPngBlob } from '../ui/Layout'
+import { useStore } from '../ui/store'
+import { downloadBlob, safeName } from './download'
+import { buildReport } from './model'
+
+async function imageSize(b: Blob): Promise<{ w: number; h: number }> {
+    const bmp = await createImageBitmap(b)
+    const out = { w: bmp.width / 2, h: bmp.height / 2 }
+    bmp.close()
+    return out
+}
+
+export function ExportMenu() {
+    const { eng, st, CUR, M, scope } = useStore()
+    const [open, setOpen] = useState(false)
+    const [busy, setBusy] = useState<string | null>(null)
+    const [err, setErr] = useState('')
+    const ref = useRef<HTMLDivElement>(null)
+    useEffect(() => {
+        const close = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false)
+        document.addEventListener('mousedown', close)
+        return () => document.removeEventListener('mousedown', close)
+    }, [])
+    const run = async (kind: 'docx' | 'pptx' | 'xlsx') => {
+        setBusy(kind)
+        setErr('')
+        try {
+            const m = buildReport(eng, st.unit, CUR, M, scope.displayName)
+            const base = safeName(`MARS_${m.unit}_${CUR.label}`)
+            if (kind === 'xlsx') {
+                const { buildXlsx } = await import('./xlsx')
+                downloadBlob(await buildXlsx(m), base + '.xlsx')
+            } else if (kind === 'pptx') {
+                const { buildPptx } = await import('./pptx')
+                downloadBlob(await buildPptx(m), base + '.pptx')
+            } else {
+                const { buildDocx } = await import('./docx')
+                const images: { title: string; png: ArrayBuffer; w: number; h: number }[] = []
+                const nodes = Array.from(document.querySelectorAll<HTMLElement>('main .panel')).filter((n) => n.querySelector('svg'))
+                for (const n of nodes.slice(0, 10)) {
+                    const title = (n.querySelector('h3')?.textContent || '').replace(/Details →/, '').trim()
+                    const b = await nodeToPngBlob(n)
+                    images.push({ title, png: await b.arrayBuffer(), ...(await imageSize(b)) })
+                }
+                downloadBlob(await buildDocx(m, images), base + '.docx')
+            }
+            setOpen(false)
+        } catch (e: any) {
+            setErr(e?.message || 'Export failed')
+        } finally {
+            setBusy(null)
+        }
+    }
+    const item = (kind: 'docx' | 'pptx' | 'xlsx', label: string, ic: string, color: string, sub: string) => (
+        <button type="button" onClick={() => run(kind)} disabled={!!busy}>
+            <span className="em-ic" style={{ background: color }}>
+                {ic}
+            </span>
+            <span>
+                {busy === kind ? 'Preparing…' : label}
+                <br />
+                <span className="muted" style={{ fontSize: 11.5 }}>
+                    {sub}
+                </span>
+            </span>
+        </button>
+    )
+    return (
+        <span className="export-wrap" ref={ref}>
+            <button type="button" id="exp" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)} title="Download a report for the selected place and period">
+                ⬇ Export
+            </button>
+            {open && (
+                <div className="export-menu" role="menu">
+                    <div className="em-h">Report for the selected place and period</div>
+                    {item('docx', 'Word report', 'W', '#2B579A', 'findings, tables and this page\'s charts')}
+                    {item('pptx', 'PowerPoint presentation', 'P', '#C43E1C', 'editable slides with native tables and charts')}
+                    {item('xlsx', 'Excel workbook', 'X', '#217346', 'formatted tables + README')}
+                    <div className="em-note">Patients appear only as anonymous IDs. Every panel also has its own ⬇ button to save it as a picture.</div>
+                    {err && <div className="em-note" style={{ color: '#b3261e' }}>{err}</div>}
+                </div>
+            )}
+        </span>
+    )
+}
