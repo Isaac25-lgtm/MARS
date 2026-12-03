@@ -25,7 +25,7 @@ export function toTest(e: RawEvent): Test | null {
     const dv = values(e)
     const m = MALARIA_TESTS[(dv[DE.testType] || '').trim()]
     const d = day(e.occurredAt)
-    if (!m || !d || !e.trackedEntity) return null
+    if (!m || !d || !e.trackedEntity || !e.orgUnit) return null
     const { r, species } = classifyResult(dv[DE.result])
     const t: Test = { id: e.event, p: e.trackedEntity, ou: e.orgUnit, d, m, r, v: dv[DE.parent]?.trim() || null }
     if (species) t.sp = species
@@ -37,7 +37,7 @@ export function toMed(e: RawEvent): Med | null {
     const dv = values(e)
     const code = (dv[DE.medicine] || '').trim()
     const d = day(e.occurredAt)
-    if (!ANTIMALARIALS[code] || !d || !e.trackedEntity) return null
+    if (!ANTIMALARIALS[code] || !d || !e.trackedEntity || !e.orgUnit) return null
     return { id: e.event, p: e.trackedEntity, ou: e.orgUnit, d, v: dv[DE.parent]?.trim() || null, code, qty: num(dv[DE.qtyGiven]), qtyRx: num(dv[DE.qtyPrescribed]) }
 }
 
@@ -49,13 +49,19 @@ export interface AnalyticsGrid {
 /** Event-analytics rows (ou, pe, value) -> facility -> month -> count. */
 export function toCounts(g: AnalyticsGrid | null | undefined): CountTable {
     const out: CountTable = {}
-    if (!g?.rows) return out
-    const H = g.headers.map((h) => h.name)
-    const [io, ip, iv] = [H.indexOf('ou'), H.indexOf('pe'), H.indexOf('value')]
-    for (const r of g.rows) {
-        const v = Math.round(parseFloat(r[iv]))
-        if (!Number.isFinite(v)) continue
-        ;(out[r[io]] = out[r[io]] || {})[r[ip]] = (out[r[io]]?.[r[ip]] || 0) + v
+    if (!g || !Array.isArray(g.headers) || !Array.isArray(g.rows)) throw new Error('Missing event analytics grid')
+    const names = g.headers.map(h => h.name)
+    const [org, period, value] = ['ou', 'pe', 'value'].map(name => names.indexOf(name))
+    if ([org, period, value].includes(-1)) throw new Error('Unexpected event analytics columns')
+    for (const row of g.rows) {
+        const facility = row[org]
+        const month = row[period]
+        const raw = row[value]
+        const n = Number(raw)
+        if (!facility || !/^\d{6}$/.test(month) || raw == null || !String(raw).trim() || !Number.isSafeInteger(n) || n < 0)
+            throw new Error('Invalid event analytics count')
+        const byMonth = (out[facility] ??= {})
+        byMonth[month] = (byMonth[month] ?? 0) + n
     }
     return out
 }

@@ -26,6 +26,10 @@ export function monthRange(from: string, to: string): string[] {
 export const KAMPALA_OFFSET_MS = 3 * 3600000
 export const kampalaDay = (now = new Date()): string => new Date(now.getTime() + KAMPALA_OFFSET_MS).toISOString().slice(0, 10)
 
+export const reportingTime = (date: Date): string => date.toLocaleString('en-GB', {
+    timeZone: 'Africa/Kampala', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
+}) + ' EAT'
+
 /** Months from July 2026 to the current month in Uganda time (the current month is partial). */
 export function dataMonths(today = new Date()): string[] {
     const cur = kampalaDay(today).slice(0, 4) + kampalaDay(today).slice(5, 7)

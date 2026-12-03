@@ -4,13 +4,13 @@
 import { useDataEngine } from '@dhis2/app-runtime'
 import { useEffect, useMemo, useState } from 'react'
 import { ANTIMALARIALS, classifyResult, DE, MALARIA_DIAGNOSES, MALARIA_TESTS, MEDICINE_OPTION_SET, patientLink, PERSON_ATTRIBUTES, PROGRAM, STAGES } from '../../config/eregisters'
-import { loadJourney } from '../../data/loader'
+import { canIdentify, loadJourney } from '../../data/loader'
 import { anonId, type RawEvent } from '../../data/transform'
-import { REPEAT } from '../../engine/engine'
-import { daysBetween, dayLabel } from '../../engine/periods'
+import { visitKey, type Engine } from '../../engine/engine'
+import { dayLabel } from '../../engine/periods'
 import { Caution, PageHead, TestFilterSelect } from '../common'
 import { fint } from '../format'
-import { matchesTest, SUSPECTED_DEF, testFilterCounts } from '../insights'
+import { matchesTest, SUSPECTED_DEF, testFilterCounts, type TestFilter } from '../insights'
 import { NeedsDistrict, Panel } from '../Layout'
 import { useStore } from '../store'
 
@@ -23,19 +23,27 @@ interface Visit {
     ou: string
     tests: { m: string; r: string; sp?: string }[]
     meds: { name: string; qty?: string; am: boolean }[]
+    gap: number | null
+    sameDays: string[]
+    assessed: boolean
     malariaDx: string[]
 }
 
-function buildVisits(events: (RawEvent & { programStage?: string })[]): Visit[] {
+export function buildVisits(events: RawEvent[], eng: Engine, person: string): Visit[] {
     const by = new Map<string, Visit>()
-    const key = (e: RawEvent & { programStage?: string }, dv: Record<string, string | undefined>) => (e.programStage === STAGES.visit ? e.event : dv[DE.parent] || e.event)
+    const encounters = new Map(eng.encounters.filter(e => e.p === person).map(e => [e.key, e]))
+    const gaps = new Map(eng.repeats.filter(r => r.p === person).map(r => [r.second.key, r.gap]))
+    const issueDays = new Map<string, string[]>()
+    for (const issue of eng.sameDay) if (issue.p === person) {
+        for (const k of issue.visitKeys) issueDays.set(k, [...(issueDays.get(k) || []), issue.d])
+    }
     for (const e of events) {
         const dv: Record<string, string | undefined> = {}
         for (const x of e.dataValues || []) dv[x.dataElement] = x.value
-        const k = key(e, dv)
+        const k = e.programStage === STAGES.visit ? e.event : visitKey(dv[DE.parent], e.event)
         const d = (e.occurredAt || '').slice(0, 10)
         let v = by.get(k)
-        if (!v) by.set(k, (v = { key: k, d, ou: e.orgUnit, tests: [], meds: [], malariaDx: [] }))
+        if (!v) by.set(k, (v = { key: k, d, ou: e.orgUnit, tests: [], meds: [], malariaDx: [], gap: null, sameDays: issueDays.get(k) || [], assessed: false }))
         if (d && d < v.d) v.d = d
         if (e.programStage === STAGES.visit) {
             v.ou = e.orgUnit
@@ -51,7 +59,31 @@ function buildVisits(events: (RawEvent & { programStage?: string })[]): Visit[] 
             if (code) v.meds.push({ name: medNames.get(code) || code, qty: dv[DE.qtyGiven], am: !!ANTIMALARIALS[code] })
         }
     }
+    for (const v of by.values()) {
+        const encounter = encounters.get(person + '|' + v.key)
+        if (!encounter) continue
+        v.d = encounter.d
+        v.ou = encounter.ou
+        v.gap = gaps.get(encounter.key) ?? null
+        v.assessed = true
+    }
     return [...by.values()].filter((v) => v.tests.length || v.meds.length || v.malariaDx.length).sort((a, b) => a.d.localeCompare(b.d))
+}
+
+export function journeyPeople(allPairs: Engine['repeats'], filter: TestFilter) {
+    const m = new Map<string, { p: string; last: string; n: number; ou: string }>()
+    for (const r of allPairs.filter((x) => matchesTest(x, filter))) {
+        const x = m.get(r.p)
+        m.set(r.p, {
+            ...(x && x.last > r.second.d ? x : { p: r.p, last: r.second.d, ou: r.second.ou }),
+            n: (x?.n || 0) + 1,
+        })
+    }
+    return [...m.values()].sort((a, b) => b.last.localeCompare(a.last))
+}
+
+export function selectedPerson(selection: string | null, shown: { p: string }[]) {
+    return shown.some(x => x.p === selection) ? selection : shown[0]?.p || null
 }
 
 export function Journeys() {
@@ -60,17 +92,10 @@ export function Journeys() {
     const p = eng.patients(u, CUR)
     const allPairs = useMemo(() => eng.repeatsIn(u, CUR), [eng, u, CUR])
     const filterCounts = testFilterCounts(allPairs)
-    const people = useMemo(() => {
-        const m = new Map<string, { p: string; last: string; n: number; ou: string }>()
-        for (const r of allPairs.filter((x) => matchesTest(x, st.testFilter))) {
-            const x = m.get(r.p)
-            m.set(r.p, { p: r.p, last: x && x.last > r.second.d ? x.last : r.second.d, n: (x?.n || 0) + 1, ou: r.second.ou })
-        }
-        return [...m.values()].sort((a, b) => b.last.localeCompare(a.last))
-    }, [allPairs, st.testFilter])
+    const people = useMemo(() => journeyPeople(allPairs, st.testFilter), [allPairs, st.testFilter])
     const [q, setQ] = useState('')
     const shown = people.filter((x) => !q.trim() || anonId(x.p).toLowerCase().includes(q.trim().toLowerCase()) || (ds.units[x.ou]?.name || '').toLowerCase().includes(q.trim().toLowerCase()))
-    const sel = st.journey && people.some((x) => x.p === st.journey) ? st.journey : shown[0]?.p || null
+    const sel = selectedPerson(st.journey, shown)
     if (!p)
         return (
             <div className="page">
@@ -99,7 +124,7 @@ export function Journeys() {
                         {!shown.length && <li className="muted">No patients.</li>}
                     </ul>
                 </Panel>
-                {sel ? <Timeline key={sel} person={sel} identified={config.identified && scope.patients} /> : <Panel title="Journey" name="Journey"><p className="muted">Choose a patient.</p></Panel>}
+                {sel ? <Timeline key={sel} person={sel} identified={canIdentify(scope, config.identified)} /> : <Panel title="Journey" name="Journey"><p className="muted">Choose a patient.</p></Panel>}
             </div>
         </div>
     )
@@ -107,7 +132,7 @@ export function Journeys() {
 
 function Timeline({ person, identified }: { person: string; identified: boolean }) {
     const engine = useDataEngine()
-    const { ds } = useStore()
+    const { ds, eng } = useStore()
     const [events, setEvents] = useState<(RawEvent & { programStage?: string })[] | null>(null)
     const [who, setWho] = useState<{ name: string; phone?: string } | null>(null)
     const [err, setErr] = useState('')
@@ -141,8 +166,7 @@ function Timeline({ person, identified }: { person: string; identified: boolean 
                 .catch(() => {})
         return () => ac.abort()
     }, [person, engine, identified])
-    const visits = events ? buildVisits(events) : []
-    let lastPos: string | null = null
+    const visits = useMemo(() => events ? buildVisits(events, eng, person) : [], [events, eng, person])
     const firstOu = visits[0]?.ou || ''
     return (
         <Panel
@@ -162,9 +186,6 @@ function Timeline({ person, identified }: { person: string; identified: boolean 
             <ol className="timeline">
                 {visits.map((v) => {
                     const pos = v.tests.some((t) => t.r === 'pos')
-                    const gap = pos && lastPos ? daysBetween(lastPos, v.d) : null
-                    if (pos) lastPos = v.d
-                    const flag = gap != null && gap >= REPEAT.min && gap <= REPEAT.max
                     return (
                         <li key={v.key} className={pos ? 'pos' : ''}>
                             <div className="t-date">{dayLabel(v.d)}</div>
@@ -187,8 +208,9 @@ function Timeline({ person, identified }: { person: string; identified: boolean 
                                         ))}
                                     </div>
                                 )}
-                                {flag && <div className="t-flag">⚠ Positive again after {gap} days</div>}
-                                {gap === 0 && <div className="t-flag dq">Same-day repeat visit: possible double entry</div>}
+                                {v.gap !== null && <div className="t-flag">⚠ Positive again after {v.gap} days</div>}
+                                {v.sameDays.map(d => <div key={d} className="t-flag dq">Separate visits on {dayLabel(d)} · possible double entry</div>)}
+                                {pos && !v.assessed && <div className="muted">Repeat status unavailable in the loaded records.</div>}
                             </div>
                         </li>
                     )

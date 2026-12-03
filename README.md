@@ -1,85 +1,214 @@
 <div align="center">
 
-# MARS · Malaria Antimalarial Resistance Surveillance
+# MARS
 
-### Ministry of Health Uganda · proof of concept
+### Malaria Antimalarial Resistance Surveillance
 
-**MARS reads eRegisters live and shows, for every place a user's account can see: malaria testing (RDT and microscopy), patients who test positive again 7–28 days after an earlier positive, each such patient's journey, antimalarial treatment and stock, data quality and maps. It never changes anything in eRegisters.**
+**Malaria patients who test positive again after treatment, found early in eRegisters, traced visit by visit, and never described as more than the data can show.**
+
+Ministry of Health Uganda · proof of concept
+
+[![DHIS2 App Platform](https://img.shields.io/badge/DHIS2-App_Platform-1A5632)](https://developers.dhis2.org/docs/app-platform/getting-started)
+[![React 18](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black)](https://react.dev/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![Cloudflare Workers](https://img.shields.io/badge/Cloudflare-Workers-F38020?logo=cloudflare&logoColor=white)](https://workers.cloudflare.com/)
+[![eRegisters](https://img.shields.io/badge/eRegisters-DHIS2_2.43-1A5632)](https://eregisters.health.go.ug)
 
 </div>
 
 ---
 
-## What it shows
+> ### ⚠️ What a signal means
+>
+> **A patient who tests positive again needs a look. That does not mean the medicine has failed.**
+>
+> A second positive within weeks can be a new infection, a missed dose, a course
+> that was never finished, or an RDT that stays positive after the parasites are
+> gone. Routine register data cannot tell these apart. Resistance is confirmed
+> only by therapeutic efficacy studies, molecular markers and reference-laboratory
+> work. MARS shows where to look; it never claims resistance.
 
-| Page | For programme staff |
-|---|---|
-| **Overview** | Malaria tests, positive tests, people who tested positive, people positive again within 7–28 days, antimalarial recorded, AL stock-outs; monthly trends, places to look at, key findings, map |
-| **Testing** | Tests by RDT and microscopy, positivity by month, every sub-county or facility |
-| **Positive again** | Patients who tested positive again 7–28 days after an earlier positive: how many, where, days apart, which test, and whether an antimalarial was recorded at the earlier visit |
-| **Patient journeys** | Every visit, malaria test and medicine of each such patient, in date order, with an **Open in eRegisters** link |
-| **Treatment & stock** | Antimalarial recorded on positive visits, which antimalarials, given less than prescribed, HMIS 105 stock-out days |
-| **Map** | Sub-counties (inside a district) or districts, facilities as circles |
-| **Data quality** | Facilities using eRegisters by month, tests with no result, same-day repeat visits, people seen at more than one facility, impossible stock values |
-| **Report** | Key findings; Word, PowerPoint and Excel downloads from **⬇ Export** |
-| **Ask MARS** | Questions about the figures in plain language, with a link to the right page |
+---
 
-> **Testing positive again means this needs a look, not that the medicine has failed.** A repeat positive can also be a new infection, a missed dose, or an RDT that stays positive after cure. Only formal testing (efficacy studies, molecular markers, laboratory investigation) can confirm resistance. MARS never claims it.
+## Why MARS exists
 
-## Rules (agreed 2 December 2026)
+Uganda's malaria information sits in places that rarely meet:
 
-- **Malaria positive** = a malaria test type (RDT, microscopy, PCR) **and** a positive result. The result list in eRegisters is shared with HIV, syphilis and other tests, and most malaria positives are the plain "Positive" option. This rule reproduces HMIS 105 confirmed malaria within 0.2% every month (Pader, July–November 2026).
-- Tests recorded under the same clinic visit (an RDT and a slide together) are **one** positive visit.
-- **Positive again** = consecutive positive visits of one person **7–28 days** apart (exploratory until the programme approves a definition), counted where and when the second positive happened.
-- Separate visits by one person on the same day are a **data issue** (possible double entry), never a repeat.
-- **Positivity** counts only tests with a result. A test with no result after 7 days is a data issue, never a negative.
-- **Treated** = an antimalarial entered on the same visit as the positive test. "Not recorded" is never "not treated". Medicine **batches are not recorded** in eRegisters, so failing batches cannot be traced from MARS.
-- Stock comes from HMIS 105. Facilities that did not report are "not reported", never "in stock". Impossible values (more stock-out days than the month has) are excluded and listed.
-- Patients appear with **anonymous IDs** (`MARS-XXXXXXXX`). Names appear only when identified display is switched on for MoH hosting.
+- **monthly HMIS 105 reports**: how many were tested, how many were positive, how many days the facility had no AL in stock
+- **the eRegisters OPD and laboratory registers**: one record per visit and per test
+- **the medicine register**: what was prescribed and what was given
 
-## How it loads
+Aggregate reports tell a district officer how many people had malaria. They cannot
+tell them that **the same person** came back positive ten days after receiving
+AL. That pattern is the earliest routine warning that treatment may not be
+working. It can also be explained by reinfection in a high-transmission season, a
+stock-out that changed what was given, or a register entered twice.
 
-| What | When | Pader (51 facilities, Jul–Nov 2026) |
-|---|---|---|
-| Facilities, summary counts, HMIS 105 stock | every sign-in, any scope (national too) | about 12 s |
-| Patient records: malaria tests + antimalarial medicines | at sign-in for accounts with 1–2 districts; when a district is opened for wider accounts | about 70 s the first time, about 10 s afterwards |
-| One patient's journey | when opened | under 1 s |
+Since July 2026, eRegisters records individual patients. MARS links each
+patient's tests and medicines over time, finds those who test positive again,
+and shows each one's full journey so a district team can decide whether it is
+worth following up.
 
-- Every paged download is **audited**: the records received must equal the server's total; otherwise it is retried once and any remaining gap is shown, never hidden.
-- **Cache:** patient records are kept in the browser, **encrypted** (AES-GCM, key not exportable), with only the fields MARS uses (no names, NIN or phone numbers). It is wiped at sign-out, when another account signs in, and after 14 days unused, and never written when "shared computer" is ticked at sign-in. Later loads fetch only new and corrected records (`updatedAfter`); a total that no longer matches (for example a deleted record) triggers a full reload.
-- Each account sees exactly its own eRegisters scope. A Pader district account sees Pader only; a national eRegisters account would see the whole country (summary counts and maps nationally, patient-level analysis per district).
+---
 
-## Architecture (same design as the MNCAH dashboard)
+## What MARS shows
+
+| Page | The question it answers |
+| --- | --- |
+| **Overview** | How much malaria are we testing and finding, and where should I look first? |
+| **Testing** | How many RDTs and blood slides (B/s), what share positive, by month and by facility? |
+| **Positive again** | Who tested positive again 7–28 days after an earlier positive, where, by which test, and was an antimalarial recorded the first time? Filter to **microscopy (B/s) clients**, B/s at the repeat visit, or RDT only. |
+| **Patient journeys** | For each such patient: every visit, test, result, species and medicine, in date order |
+| **Treatment & stock** | Was an antimalarial recorded for positive patients? Which ones? Was less given than prescribed? Which facilities ran out of AL or RDTs? |
+| **Map** | Where are the positives and repeat positives, by sub-county or district? |
+| **Data quality** | Which facilities are using eRegisters, and where are results missing, visits doubled or stock values impossible? |
+| **Report** | Key findings, with downloads in Word, PowerPoint and Excel |
+| **Ask MARS** | Plain-language questions about the figures, answered from the dashboard with a link to the right page |
+
+Every patient appears under an anonymous ID (`MARS-XXXXXXXX`). Names appear only
+if identified display is switched on, which is meant for Ministry hosting.
+
+---
+
+## The rules, and why each one exists
+
+These rules were agreed on 2 December 2026 and checked against live data.
+
+| Rule | Why it matters |
+| --- | --- |
+| **Malaria positive** = a malaria test (RDT, microscopy, PCR) **with** a positive result | eRegisters' result list is shared with HIV, syphilis and other tests. Matching the result alone would count those positives too. |
+| A plain **"Positive"** on a malaria test counts | About 95% of malaria positives are recorded as plain "Positive", not "Malaria: Positive – *species*". A system that read only the species options would have **missed 19 of every 20 positives**. With this rule, MARS matches HMIS 105 confirmed malaria to within 0.2% in every month checked (Pader, July–November 2026). |
+| An RDT and a slide on the same visit are **one** positive visit | Otherwise a confirmed RDT would look like a patient positive twice. |
+| **Positive again** = two positive visits by one person **7–28 days** apart | Under 7 days is usually the same illness. The window is exploratory until the programme approves a definition. |
+| Two separate visits by one person **on the same day** are a data issue, never a repeat | They are usually a register entered twice. |
+| A test with **no result after 7 days** is a data issue, never a negative | A blank counted as negative would lower positivity. |
+| **Treated** = an antimalarial entered on the same visit as the positive test | "Not recorded" is shown as not recorded, never as "not treated". A recorded medicine also does not prove the patient took it. |
+| A facility that did not report stock is **"not reported"**, never "in stock" | Silence is not stock. |
+
+---
+
+## What the live data taught us
+
+Each of these was found by checking MARS against live eRegisters. Each would have
+given someone a wrong figure to act on.
+
+**Most positives were invisible.** The first data mapping recognised only
+"Malaria: Positive – *species*". Live data showed that most facilities record
+plain "Positive" and species is recorded almost only for blood slides. Without
+the rule above, MARS would have shown about one twentieth of the malaria in Pader.
+
+**An old medicine code hid DHA-PPQ.** Facilities still enter a product code for
+DHA-PPQ 20/160 mg that is no longer in eRegisters' current medicine list. 297
+Pader records used it. Those patients looked as if no antimalarial had been
+recorded. MARS now builds its antimalarial list from codes found in real
+records, not only from the official list.
+
+**A facility reported 33,480 days without AL in one month.** A month has at most
+31. Impossible values are not capped or averaged. They are left out and listed
+on the Data quality page so someone can correct them at the facility.
+
+**December looked like zero.** eRegisters' summary counts are refreshed only when
+its analytics run. A month the analytics have not reached yet is shown as
+**unavailable**, not as a month with no malaria.
+
+> A dashboard full of zeroes looks finished, and it would be wrong. MARS is built
+> around the difference between *no malaria* and *no data yet*.
+
+---
+
+## Live pilot: Pader District
+
+MARS signs in with the user's own eRegisters account and shows exactly what that
+account can see. No username is special-cased. A district account sees its
+district. A national account sees the whole country, with patient-level detail
+loaded one district at a time.
+
+The pilot so far is **Pader District**, because that is the scope of the account
+available for testing.
+
+| | |
+| --- | --- |
+| eRegisters version | DHIS2 2.43.3 |
+| Facilities in scope | 51 |
+| Data from | July 2026 |
+| Check against HMIS 105 confirmed malaria | within 0.2% every month, July–November 2026 |
+| First load of a district's patient records | about 70–115 s |
+| Later loads (encrypted browser cache, changes only) | about 10 s |
+| Summary counts for a wide account | about 1–12 s |
+| One patient's journey | under 1 s |
+
+**What MARS does**
+
+- loads the account's places, eRegisters summary counts and HMIS 105 stock for any scope, including national
+- downloads malaria tests and antimalarial records district by district, and checks that every download is complete: the number received must equal the server's total, otherwise it retries once and shows any gap
+- links each test and medicine to its clinic visit, and each visit to the patient
+- keeps patient records in the browser, **encrypted** (AES-GCM, key not exportable), with only the fields MARS uses. Names, NIN and phone numbers are never stored.
+- wipes that cache at sign-out, when another account signs in, and after 14 days unused, and never writes it when "shared computer" is ticked at sign-in
+
+**What MARS never does**
+
+- write, change or delete anything in eRegisters. The gateway refuses every write except sign-in.
+- show a missing figure as zero
+- count a blank result as negative
+- present a district figure as a national one
+- show a patient's name unless identified display is switched on
+- send patient data to an AI service. Ask MARS answers from dashboard figures in the browser.
+
+---
+
+## Architecture
+
+Same design as the Ministry's MNCAH dashboard.
 
 ```mermaid
 flowchart LR
-  U[Programme staff<br/>browser or phone] -->|eRegisters username + password| G[MARS site<br/>app + read-only gateway]
-  G -->|reads only, the user's own session| E[(eRegisters · DHIS2 2.43)]
-  G --> A[App in the browser]
-  A --> L[Loader<br/>audited, scoped]
-  L --> C[(Encrypted cache)]
-  L --> EN[Calculation engine]
-  EN --> V[Pages · maps · journeys · Ask MARS]
-  EN --> X[Word · PowerPoint · Excel]
+  U["Programme staff<br/>browser or phone"] -->|eRegisters username + password| G["MARS site<br/>app + read-only gateway"]
+  G -->|reads only, the user's own session| E[("eRegisters<br/>DHIS2 2.43")]
+  G --> A["App in the browser"]
+  A --> L["Loader<br/>scoped · every download checked"]
+  L --> C[("Encrypted cache")]
+  L --> EN["Calculation engine<br/>pure · golden-tested"]
+  EN --> V["Pages · maps · journeys · Ask MARS"]
+  EN --> X["Word · PowerPoint · Excel"]
 ```
 
 | Layer | Technology |
-|---|---|
-| Application | DHIS2 App Platform, React 18, TypeScript |
-| Gateway and hosting | Cloudflare Worker (`deploy/cloudflare/worker.js`): serves the app, forwards only the reads MARS uses, refuses every write except sign-in. Can also be installed inside eRegisters (`build/bundle/mars-*.zip`). |
-| Ask MARS | Answers common questions directly from dashboard figures in the browser. The gateway keeps external AI disabled pending server-side verification of aggregate inputs. |
-| Validation | Python reference calculation (`validation/mars_reference.py`) and golden tests |
+| --- | --- |
+| Application | DHIS2 App Platform, React 18, TypeScript. Can also be installed inside eRegisters (`build/bundle/mars-*.zip`). |
+| Gateway and hosting | Cloudflare Worker (`deploy/cloudflare/worker.js`). It serves the app and forwards only the exact reads MARS uses, with every parameter checked against an allowlist. Line-level analytics, raw data-value downloads and wildcard field requests are refused. |
+| Calculation | `src/engine/`, pure functions with no network access, tested against an independent Python reference (`validation/mars_reference.py`) |
+| Maps | Facility points and sub-county boundaries from eRegisters' own organisation-unit geometry |
+| Ask MARS | Rule-based answers from dashboard figures, in the browser. External AI is off. |
 
 ### Switches (Cloudflare variables, `wrangler.jsonc`)
 
 | Variable | Default | Effect |
-|---|---|---|
-| `MARS_IDENTIFIED` | `0` | `1` = show patient names and phone numbers on journeys, for accounts eRegisters allows to see them (MoH hosting only). The gateway refuses person records while this is `0`. |
-| `MARS_HMIS_CHECK` | `0` | `1` = show the HMIS 105 comparison on the Data quality page |
+| --- | --- | --- |
+| `MARS_IDENTIFIED` | `0` | `1` shows patient names and phone numbers on journeys, for accounts eRegisters allows to see them (Ministry hosting only). The gateway refuses person records while this is `0`. |
+| `MARS_HMIS_CHECK` | `0` | `1` shows the HMIS 105 comparison on the Data quality page |
 
-### Identifiers
+Every eRegisters identifier MARS uses is in `src/config/eregisters.ts`, verified
+against the live server. The **Open in eRegisters** link uses the standard DHIS2
+Capture address until the eRegisters team confirms its own deep-link format.
 
-Every eRegisters identifier MARS uses is in `src/config/eregisters.ts` (verified against the live server, 2 Dec 2026). The **Open in eRegisters** link uses the standard DHIS2 Capture address until the eRegisters team confirms the deep-link format of its own app; it is one template in that file.
+---
+
+## Quality and verification
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Types | `npm run typecheck` | clean |
+| Unit, golden, loader and gateway tests | `npm test` | **119 passed**; the live test is opt-in |
+| Golden tests | `test/engine.golden.test.ts` | engine matches the independent Python reference on synthetic data |
+| Production build | `npm run build` | succeeds |
+| Browser smoke test | `node test/browser-smoke.mjs` (CI) | passes |
+| Live check | `MARS_LIVE_USER=… MARS_LIVE_PASS=… npx vitest run test/live.test.ts` | Pader: every page loads, every download complete, no warnings (3 December 2026) |
+| Independent audit | `docs/AUDIT_REPORT.md` | two rounds of line-by-line review, with every finding fixed or recorded as open |
+
+Golden tests use synthetic data only. No real eRegisters extract is committed to
+this repository.
+
+---
 
 ## Development
 
@@ -89,36 +218,70 @@ npm run typecheck && npm test
 DHIS2_BASE_URL=https://eregisters.health.go.ug npx d2-app-scripts build --standalone
 python deploy/cloudflare/stage.py
 cd deploy/cloudflare && npm install && npx wrangler dev --local      # http://127.0.0.1:8787
-npx wrangler deploy                                                  # when hosting is ready
-```
-
-Live check against eRegisters (read-only, prints aggregate figures and timings only):
-
-```bash
-MARS_LIVE_USER=... MARS_LIVE_PASS=... npx vitest run test/live.test.ts
+npx wrangler deploy
 ```
 
 ```
 src/
-  config/      eRegisters identifiers and the result rule
-  data/        loader (audited, scoped), parsers, encrypted cache
+  config/      eRegisters identifiers, the result rule, the antimalarial list
+  data/        loader (scoped, every download checked), parsers, encrypted cache
   engine/      calculation engine and periods (pure, tested)
-  ui/          shell, pages, maps, Ask MARS, findings
+  ui/          shell, pages, maps, patient journeys, Ask MARS, findings
   export/      report model and Word / PowerPoint / Excel writers
   ai/          checks for fact references and generated text
 deploy/        hosted build: read-only gateway and sign-in page
 validation/    Python reference calculation
 test/          unit, golden (synthetic data only), loader, gateway, live (opt-in)
+docs/          audit handoffs and the audit report
 ```
 
-## Known limitations
+---
 
-- eRegisters data start in **July 2026**; earlier months exist only as aggregates in eHMIS.
-- In Pader, **no patient had malaria tests at more than one facility** (July–November 2026). Either patients do not move, or returning patients are registered as new people at each facility; in the second case MARS cannot follow patients across facilities until facility staff search for existing records (and their eRegisters search scope allows it).
-- **Batches** are not recorded, and a recorded medicine does not show it was taken.
-- No population denominators, so no incidence per population.
-- eRegisters' summary counts are only as recent as its last analytics run (shown in the sidebar); patient-level figures are live.
-- National patient-level analysis is per district; catching a patient positive in one district and again in another needs a server process (later phase).
-- No investigation or referral workflow yet (MARS is read-only).
+## Current limitations
 
-<sub>Ministry of Health Uganda · BSD-3-Clause · built on the MNCAH & EPI dashboard design.</sub>
+These are stated here, not left for users to discover.
+
+- **This is a proof of concept.** It runs on Cloudflare for demonstration to the Ministry. It is not running on Ministry infrastructure, and nothing here claims Ministry endorsement.
+- **Live data so far covers one district.** National scope needs a national account, not a code change.
+- **Data start in July 2026.** Earlier months exist only as aggregates in eHMIS.
+- **Patients may not be followed across facilities.** In Pader, no patient had malaria tests at more than one facility. Either patients do not move, or returning patients are registered as new people at each facility. In the second case, MARS cannot link them until facilities search for existing records before registering.
+- **Cross-district repeats** (positive in one district, again in another) need a server process, planned for a later phase.
+- **Medicine batches are not recorded** in eRegisters, so a failing batch cannot be traced. A recorded medicine does not show it was taken.
+- **No population denominators**, so there is no incidence per population.
+- **Summary counts are only as recent as eRegisters' last analytics run**, shown in the sidebar. Patient-level figures are live.
+- **The 7–28 day window and the other rules are exploratory** until the programme approves them (see the rule questions in `docs/AUDIT_REPORT.md`).
+- **Read-only.** There is no investigation or referral workflow yet.
+
+---
+
+## Author
+
+<div align="center">
+
+### Isaac Omoding
+
+**Data Scientist · AI & Machine Learning Specialist**
+
+[![GitHub](https://img.shields.io/badge/GitHub-Isaac25--lgtm-181717?logo=github&logoColor=white)](https://github.com/Isaac25-lgtm)
+
+</div>
+
+Architect of MARS: the eRegisters integration, the rules, the calculation engine,
+the geospatial analysis and the interface.
+
+The hardest part of surveillance is not finding a signal. It is saying no more
+than the data supports. In MARS a missing figure is never shown as zero, a blank
+result is never counted as negative, and a repeat positive is never called
+resistance.
+
+---
+
+<div align="center">
+
+*Routine data can show you where to look. It cannot show you that a drug has stopped working.*
+
+*MARS does the first part carefully, so the second part is worth doing.*
+
+<sub>Ministry of Health Uganda · BSD-3-Clause · built on the MNCAH dashboard design</sub>
+
+</div>

@@ -2,7 +2,7 @@
 // as the verified facts Ask MARS may cite. Wording rule: a repeat positive "needs a look"; it never means the medicine failed.
 import { pct, REPEAT, type Engine } from '../engine/engine'
 import { mlab } from '../engine/periods'
-import type { Period } from '../engine/types'
+import type { Period, RepeatPair } from '../engine/types'
 import { fint, fmt } from './format'
 
 export const CAUTION = 'Testing positive again means this needs a look, not that the medicine has failed.'
@@ -90,12 +90,12 @@ export const TEST_FILTERS: { id: TestFilter; label: string }[] = [
     { id: 'bsRepeat', label: 'B/s at the repeat visit' },
     { id: 'rdt', label: 'RDT only' },
 ]
-type PairLike = { first: { methods: string[] }; second: { methods: string[] } }
+type PairLike = Pick<RepeatPair, 'first' | 'second'>
 export const usesBs = (r: PairLike) => r.first.methods.includes('bs') || r.second.methods.includes('bs')
 export function matchesTest(r: PairLike, f: TestFilter): boolean {
     if (f === 'bs') return usesBs(r)
     if (f === 'bsRepeat') return r.second.methods.includes('bs')
-    if (f === 'rdt') return [...r.first.methods, ...r.second.methods].every((m) => m === 'rdt')
+    if (f === 'rdt') return [...r.first.allMethods, ...r.second.allMethods].every((m) => m === 'rdt')
     return true
 }
 /** Number of distinct clients (people) matching each filter. */

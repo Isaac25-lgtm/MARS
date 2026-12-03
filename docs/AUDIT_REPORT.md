@@ -56,3 +56,63 @@ Verified against live eRegisters (DHIS2 2.43.3) with the Pader district account,
 - **M4 fixed.** The finding says "positive visits".
 - Live checks passed in district mode (patient records, 51 facilities, no failed requests, no warnings) and in wide mode (summary counts only, 1.4 s).
 - Still open: M1, M2, M5, M6, L1, L2 and the rule questions. Identified mode and the Open in eRegisters link remain unverified against live data.
+
+## Round 2
+
+Reviewed the merged PR #1 tree at `5844ba1` (handoff `ff9c9cd`). References below are to that baseline. The owner's earlier district and wide checks apply to the earlier build. This round has no live account credentials.
+
+### Review before implementation
+
+| ID | Severity | Baseline evidence and reproduction | Follow-up |
+|---|---|---|---|
+| H1, R9 | High | `src/data/transform.ts:54`, `src/data/loader.ts:280`. The replacement uses the intended method filters. But a nonempty result grid missing its value column silently contributes nothing, while other valid grids still establish activity. Positives can appear as zero. The combined consistency check also misses an impossible method-specific positivity total if another method has spare tests. | Validate the grid schema and integer counts, check results against tests within each method, and withhold the summary on failure. |
+| M3 | Medium | `src/ui/Ask.tsx:47`. With only July 2026 loaded, “positivity June 2026” uses the selected July period. “All tests last month” also hits the broad “all” branch first. `src/ui/Layout.tsx:44` and `src/export/model.ts:82` display local load/generation times, which can show the previous day at midnight in Uganda. | Prioritize named periods, return unavailable on a miss, and label human-readable timestamps in Uganda time. Keep UTC sync instants and workbook metadata as instants. |
+| Test filter | Medium | `src/engine/engine.ts:153`, `src/ui/insights.ts:95`. RDT positive plus slide negative in one visit, followed by an RDT positive, qualifies as RDT-only. Only positive methods reach the predicate. `src/ui/pages/Repeats.tsx:97` counts pairs under a patients heading. `src/ui/pages/Journeys.tsx:74` checks an explicit selection against the type-filtered list but ignores search. | Examine every malaria test at both visits for RDT-only, retain positive-only criteria for B/s, distinguish pairs and people, and scope selection to visible matches. |
+| M1 | Medium | `src/ui/pages/Journeys.tsx:29,156`, `src/engine/engine.ts:152`. A visit starts on day 1 and first tests positive on day 3. A separate positive on day 9 is six days later in the engine, but eight in the timeline. Separate visits with negative tests can also miss the same-day flag. | Reuse the engine's encounter, repeat and same-day decisions. Retain earliest positive test date and facility pending owner review. |
+| M5 | Medium | `src/ui/pages/DataQuality.tsx:34,41`. Before a general visit reaches analytics, a facility without a malaria test can appear empty. | Label the KPI and grid with their source, lag and refresh date when known. |
+| M6 | Medium | `src/data/loader.ts:45`, `src/ui/pages/Journeys.tsx:107`. A capture-only account with program read can attempt records, while a data-view-only account cannot. A search-only account has no dashboard root. No staging permissions are available. | Encode current eligibility and the identified-mode switch in a synthetic matrix. Upstream remains authoritative on each read. |
+| L1 | Low | `src/engine/engine.ts:223,241,286`. Calling patient and drug metrics once per facility repeats whole-dataset scans. Round 1 measured 91 seconds at 10× its synthetic workload. | Index encounters, repeats, same-day issues, multi-facility candidates and medicines. Check ordering, membership and the independent golden. |
+| L2 | Low | `.github/workflows/ci.yml:9`. Node 20 and v4 actions, with no browser step. | Use Node 24 actions and run a credential-free browser smoke test. |
+
+**H1 filter equivalence.** For the catalog described in the handoff, plain positive and negative use equality. Each of the five malaria species codes contains the en-dash substring. Indeterminate and the described unrelated options do not. Both 409 recursion paths pass the same filters to their children (`src/data/loader.ts:248–271`). This is conditional on the catalog. An unrelated future code containing that substring would match analytics, and a hyphenated species code would match only the record classifier. No second hyphen query or option-set dimension is warranted by the reported live encoding. Recheck option membership if the upstream catalog changes.
+
+**M4.** `src/ui/insights.ts:71` now labels the encounter denominator “positive visits”. One person with medicine on one of two positive visits gives 50%. The client filter counts distinct people across matching pairs, so category totals can overlap. B/s at repeat requires a positive slide on the second visit. PCR should exclude a pair from RDT-only.
+
+**M2 evaluation.** The existing total check already requests `fields=event` on both filtered Tracker collections (`src/data/loader.ts:154–161`). At 1,000 rows/page, roughly 61,000 lab and 22,000 medicine records require 83 pages instead of two count requests, before retries and concurrent-entry drift. Eleven-character UIDs in minimal JSON objects imply roughly 2 MB uncompressed for 83,000 entries, excluding headers and envelopes. ID matching detects balanced replacements but cannot establish an atomic snapshot or detect a changed value retaining its ID. Retain the current overlap and total checks for interactive loads. Recommend measuring an opt-in periodic full membership comparison on an authorized deployment before enabling it. Live latency, transfer size after compression and stable paging are unverified.
+
+### Decisions for the programme owner
+
+- **R2–R4.** Earliest malaria test attributes the encounter to testing initiation. Earliest positive attributes it to confirmation and preserves the current engine figures. Parent visit date/facility follows registration but requires reliable parent records and can move repeats across days, periods and facilities. Retain the existing consecutive-positive ordering for same-day ties pending a decision.
+- **R8.** Accepting a standalone valid commodity value preserves observed stock information. Requiring the submission indicator gives a stricter reporting denominator and leaves standalone values unknown.
+- **R12.** Keeping data-view roots with capture fallback and a separate account-wide Tracker eligibility check preserves compatibility and relies on upstream for individual decisions. Intersecting permitted subtrees would narrow access attempts. Requiring explicit Tracker search scope would exclude some capture-only accounts. Mixed and facility roles need authorized live verification.
+- **B/s default.** All clients keeps the full list visible. Either-visit microscopy includes people whose repeat was confirmed only by RDT. Repeat-visit microscopy focuses on slide-confirmed returns and omits first-visit-only slides. Keep all three choices available pending a programme decision.
+
+Two further integrity cases surfaced while tracing the normal entry points. In `src/ui/Ask.tsx:74,127`, “open testing last month” names the right period in chat but navigates using the old dashboard selection (M3, Medium). Carry the answered period into navigation. In `src/data/loader.ts:175–180`, a filtered Tracker page with a valid event ID but a missing person or date passes the paging audit. Conversion drops the record and the district still replaces its summary counts (H2/R9, High). Withhold incomplete conversions and report their count.
+
+### Round 2 disposition and verification
+
+| Item | Disposition on the follow-up branch |
+|---|---|
+| H1 and H2 integrity | Fixed aggregate schema and per-method checks, including PCR. Invalid filtered Tracker conversions trigger a full refresh on the incremental path and withhold patient coverage if the full refresh also contains unreadable rows. The gateway and the exact filter strings are unchanged. Month and facility partition tests exercise the filtered counts. |
+| M1 and client filters | Timeline dates and facilities use the engine's earliest positive encounter. Repeat markers come from engine pairs. Same-day markers identify the visits involved, including negative and unparented tests. Fresh journey positives absent from the loaded snapshot show an unavailable repeat status. RDT-only considers all malaria methods. Positive slide criteria, export classification and the default All clients are preserved. |
+| M2 | Evaluation complete. Full ID reconciliation is deferred for the cost and snapshot limitations above. Equal-count membership drift remains possible. |
+| M3 and M4 | Explicit unavailable periods return no data. Named months take precedence over generic “all”, and dashboard navigation carries the answer's period. The load and report timestamps are labeled EAT. A denominator regression checks the existing positive-visits wording. |
+| M5 and M6 | The facility grid explains analytics lag, including when the refresh date is missing. The permission matrix covers data-view, capture, search, facility, multi-district and national scopes, programme denial and the identified-mode switch. Empty analysis roots cannot enable patient access. Per-account upstream permissions remain unverified. |
+| L1 | Per-facility lookups use facility/month indexes. A single local Node run with 60,000 synthetic tests, 22,000 medicines and 51 facilities took 817 ms for all facility queries at baseline and 82 ms after indexing, with matching totals. Construction took 576 ms and 661 ms respectively. This measures the engine only. |
+| L2 | CI uses Node 24 and Node 24 actions, builds both packages, and checks the standalone bundle in headless Chrome against an intercepted synthetic upstream. The browser checks summary counts, an unavailable month, navigation to the answered period and the facility-status explanation. |
+
+Local verification passed dependency installation, type checking and 117 synthetic tests. The Python golden regenerated exactly (36 place/period combinations). The standalone build passed with its existing chunk-size warning. The browser test failed against the baseline bundle on an unavailable month, then passed on the repaired bundle.
+
+**Live verification outstanding.** The loader changed. Neither the district nor wide eRegisters check ran in Round 2 because the credential environment variables were absent. Live option membership, mixed-role access, identified lookups, deep links and live timing remain unverified this round. No deployment or eRegisters write was performed.
+
+## Round 2: live verification and one data-integrity fix (3 December 2026)
+
+Codex's Round 2 changes were checked against live eRegisters (Pader account, read-only):
+
+- District mode: 61,210 tests and 22,342 medicine records loaded with no failed requests and no warnings. The new unreadable-record and malformed-response checks did not fire on real data.
+- Wide mode: summary counts loaded in 1.3 s. December showed as unavailable (eRegisters analytics last ran 23 November), not as zero.
+- In a browser through the gateway: all eight pages, the B/s / RDT filter (carried to Patient journeys), Ask MARS and all three exports work, with no page errors.
+
+**New finding, fixed (High, R7):** facilities still enter an older DHA-PPQ product code, `M030190701E` ("Dihydroartemisinin/Piperaquine 20/160mg Tablet"), which is outside the current "Essential Medicines and Supplies" option set. MARS did not treat it as an antimalarial: 297 Pader records (about 1.3% of antimalarial records) were missing from treatment linkage, and journeys showed the raw code. Treatment antimalarials that are in the option set but were missed by the original keyword list (artemotil/arteether, atovaquone-proguanil, chloroquine, mefloquine) were also added. They have no Pader records today. Prevention-only SP regimens and hydroxychloroquine remain excluded. Live effect: medicine records 22,342 → 22,654; antimalarial recorded on positive visits 70.0% → 71.4%. Tests added.
+
+Cosmetic: the test-type filter in the narrow Patient journeys panel was cut off; it now takes its own line.

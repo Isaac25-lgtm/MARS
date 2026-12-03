@@ -24,6 +24,8 @@ export interface UserScope {
     patients: boolean
 }
 
+export const canIdentify = (scope: UserScope, enabled: boolean): boolean => enabled && scope.patients
+
 /** Accounts that see at most this many districts load patient records at start-up. */
 export const STARTUP_PATIENT_DISTRICTS = 2
 const PAGE = 1000
@@ -53,11 +55,15 @@ export async function loadUserScope(eng: DataEngineLike, signal?: AbortSignal): 
     let programRead = false
     try {
         const p = await get(eng, `programs/${PROGRAM}`, { fields: 'access[data[read]]' }, signal)
-        programRead = !!p?.access?.data?.read
+        programRead = p?.access?.data?.read === true
     } catch {
         /* no access to the programme: patient records are not available */
     }
-    return { username: me.username, displayName: me.displayName, roots, patients: programRead && (me.teiSearchOrganisationUnits?.length || me.organisationUnits?.length || 0) > 0 }
+    // Analysis uses data-view roots with capture fallback. Tracker search also falls back to capture.
+    // This permits an attempt only. eRegisters authorizes each Tracker read independently.
+    const trackerScope = me.teiSearchOrganisationUnits?.length || me.organisationUnits?.length || 0
+    const patients = roots.length > 0 && programRead && trackerScope > 0
+    return { username: me.username, displayName: me.displayName, roots, patients }
 }
 
 async function pool<T>(tasks: (() => Promise<T>)[], size: number): Promise<T[]> {
@@ -148,13 +154,13 @@ export async function loadDistrictRecords(eng: DataEngineLike, district: string,
             for (const e of lab.rows) {
                 const t = toTest(e)
                 if (t) tests.set(t.id, t)
-                else tests.delete(e.event)
+                else throw new Error('Unreadable incremental laboratory record')
             }
             const meds = new Map(cached.meds.map((m) => [m.id, m]))
             for (const e of med.rows) {
                 const m = toMed(e)
                 if (m) meds.set(m.id, m)
-                else meds.delete(e.event)
+                else throw new Error('Unreadable incremental medicine record')
             }
             onProgress('Confirming record totals', 0.6)
             // deletions do not appear as updates: the merged set must equal the server's totals, otherwise reload
@@ -180,7 +186,9 @@ export async function loadDistrictRecords(eng: DataEngineLike, district: string,
     if (!med.complete) warnings.push(`Antimalarial medicines: could not verify the complete record count${med.total == null ? '' : ` (${med.rows.length} of ${med.total})`}. Patient figures are unavailable. Reload to retry.`)
     const tests = lab.rows.map(toTest).filter((t): t is Test => !!t)
     const meds = med.rows.map(toMed).filter((m): m is Med => !!m)
-    const complete = lab.complete && med.complete
+    const dropped = lab.rows.length - tests.length + med.rows.length - meds.length
+    if (dropped) warnings.push(`${dropped} patient ${dropped === 1 ? 'record' : 'records'} could not be read. Patient figures are unavailable. Reload to retry.`)
+    const complete = lab.complete && med.complete && dropped === 0
     signal?.throwIfAborted()
     if (cache && complete) await cache.write({ district, tests, meds, syncedAt: started, from: firstDay }).catch(() => {})
     return { district, tests, meds, warnings, fromCache: false, complete }
@@ -278,37 +286,45 @@ export async function loadDataset(eng: DataEngineLike, scope: UserScope, onProgr
         // DHIS2 2.43.3 fail with HTTP 500, so each count is its own filtered query. Positive = the result is exactly
         // "Positive" or a species option ("Malaria: Positive – …", en-dash in eRegisters option codes): the same rule as
         // classifyResult, and nothing else that merely contains "Positive".
-        const add = (into: CountTable, grids: AnalyticsGrid[]) => {
-            for (const g of grids) for (const [f, byMonth] of Object.entries(toCounts(g))) for (const [m, v] of Object.entries(byMonth)) {
-                const row = (into[f] ??= {})
-                row[m] = (row[m] ?? 0) + v
+        const table = async (stage: string, filters: string[]): Promise<CountTable> => {
+            const out: CountTable = {}
+            for (const grid of await eventGrids(stage, filters)) merge(out, toCounts(grid))
+            return out
+        }
+        function merge(target: CountTable, source: CountTable) {
+            for (const [f, months] of Object.entries(source)) {
+                const row = (target[f] ??= {})
+                for (const [m, n] of Object.entries(months)) row[m] = (row[m] ?? 0) + n
             }
         }
-        const methodKeys = { rdt: ['rdt', 'posRdt', 'negRdt'], bs: ['bs', 'posBs', 'negBs'], pcr: ['pcr', null, null] } as const
-        const jobs: Promise<void>[] = []
-        for (const [code, method] of Object.entries(MALARIA_TESTS)) {
+        const methods = Object.entries(MALARIA_TESTS).map(async ([code, method]) => {
             const tt = `${testType}:EQ:${code}`
-            const [kTests, kPos, kNeg] = methodKeys[method]
-            const count = (filters: string[], keys: (keyof ServerCounts | null)[]) =>
-                jobs.push(eventGrids(STAGES.lab, filters).then((g) => keys.forEach((k) => k && add((counts[k] ??= {}), g))))
-            count([tt], ['tests', kTests])
-            count([tt, `${result}:EQ:Positive`], ['pos', kPos])
-            count([tt, `${result}:LIKE:Positive –`], ['pos', kPos])
-            count([tt, `${result}:EQ:Negative`], ['neg', kNeg])
-        }
-        const [visits, sys] = await Promise.all([
-            eventGrids(STAGES.visit, []),
-            get(eng, 'system/info', { fields: 'lastAnalyticsTableSuccess' }, signal).catch(() => null),
-            ...jobs,
-        ])
-        for (const key of ['pos', 'neg'] as const) for (const [f, byMonth] of Object.entries(counts[key])) {
-            for (const m of Object.keys(byMonth)) {
-                if ((counts.pos[f]?.[m] ?? 0) + (counts.neg[f]?.[m] ?? 0) > (counts.tests[f]?.[m] ?? 0)) {
-                    throw new Error('eRegisters returned inconsistent laboratory analytics totals')
+            const [tests, pos, species, neg] = await Promise.all([
+                table(STAGES.lab, [tt]), table(STAGES.lab, [tt, `${result}:EQ:Positive`]),
+                table(STAGES.lab, [tt, `${result}:LIKE:Positive –`]), table(STAGES.lab, [tt, `${result}:EQ:Negative`]),
+            ])
+            merge(pos, species)
+            for (const source of [pos, neg]) for (const [f, months] of Object.entries(source)) {
+                for (const m of Object.keys(months)) {
+                    if ((pos[f]?.[m] ?? 0) + (neg[f]?.[m] ?? 0) > (tests[f]?.[m] ?? 0))
+                        throw new Error('Inconsistent test-method counts')
                 }
             }
+            return { method, tests, pos, neg }
+        })
+        const [results, visits, sys] = await Promise.all([
+            Promise.all(methods), table(STAGES.visit, []),
+            get(eng, 'system/info', { fields: 'lastAnalyticsTableSuccess' }, signal).catch(() => null),
+        ])
+        for (const { method, tests, pos, neg } of results) {
+            counts[method] = tests
+            merge(counts.tests, tests)
+            merge(counts.pos, pos)
+            merge(counts.neg, neg)
+            if (method === 'rdt') { counts.posRdt = pos; counts.negRdt = neg }
+            if (method === 'bs') { counts.posBs = pos; counts.negBs = neg }
         }
-        add(counts.visits, visits as AnalyticsGrid[])
+        counts.visits = visits
         countsAsOf = sys?.lastAnalyticsTableSuccess ? String(sys.lastAnalyticsTableSuccess).slice(0, 10) : null
     } catch (e: any) {
         if (signal?.aborted) throw e

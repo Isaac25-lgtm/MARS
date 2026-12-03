@@ -161,3 +161,40 @@ it('exports every qualifying repeat pair when the list exceeds 500', () => {
     const repeatTable = report.tables.find((table) => table.title.startsWith('Patients positive again'))
     expect(repeatTable?.rows).toHaveLength(501)
 })
+
+it.each(['schema', 'method totals'])('withholds malformed exact-filter aggregates (%s)', async kind => {
+    const upstream = analyticsServer()
+    const eng: DataEngineLike = { async query(q, opts) {
+        const response = await upstream.query(q, opts)
+        const filters = q.r.params?.filter
+        if (Array.isArray(filters) && filters[0]?.endsWith(':EQ:Malaria Test Microscopy Bs') && filters[1]?.endsWith(':EQ:Positive')) {
+            response.r = kind === 'schema' ? grid(['ou', 'pe'], [['F1', '202607']]) : grid(['ou', 'pe', 'value'], [['F1', '202607', '1']])
+        }
+        return response
+    } }
+    const { ds, warnings } = await loadDataset(eng, scope, undefined, undefined, { now })
+    expect(warnings).toHaveLength(1)
+    expect(new Engine(ds).testing('D', month).pos).toBeNull()
+})
+
+it('keeps test-method and result filters on every month partition', async () => {
+    const upstream = analyticsServer()
+    const seen = new Map<string, Set<string>>()
+    const eng: DataEngineLike = { async query(q, opts) {
+        const { resource, params } = q.r
+        const original = await upstream.query(q, opts)
+        if (!resource.startsWith('analytics/events/aggregate/')) return original
+        const pe = (params?.dimension as string[]).find(d => d.startsWith('pe:'))!
+        if (pe.includes(';')) throw Object.assign(new Error('Maximum rows reached'), { httpStatusCode: 409 })
+        const key = JSON.stringify(params?.filter ?? [])
+        const months = seen.get(key) ?? new Set<string>()
+        seen.set(key, months.add(pe))
+        original.r.rows = original.r.rows.filter((row: string[]) => pe === 'pe:' + row[1])
+        return original
+    } }
+    const { ds, warnings } = await loadDataset(eng, scope, undefined, undefined, { now: new Date('2026-08-10T12:00:00Z') })
+    expect(warnings).toEqual([])
+    expect(seen.size).toBe(13)
+    for (const months of seen.values()) expect([...months].sort()).toEqual(['pe:202607', 'pe:202608'])
+    expect(new Engine(ds).testing('D', month)).toMatchObject({ tests: 10, posRdt: 3, negRdt: 3 })
+})
