@@ -3,6 +3,7 @@
 // Exports are aggregate by default: patients appear as anonymous IDs, or by name when identified display is on.
 import { anonId } from '../data/transform'
 import { evidence, EVIDENCE, REPEAT, repeatSpecies, repeatSlideNote, type Engine } from '../engine/engine'
+import { dataAudit } from '../engine/audit'
 import { dayLabel, mlab, reportingTime } from '../engine/periods'
 import type { Band, Period } from '../engine/types'
 import { fint, fmt } from '../ui/format'
@@ -138,6 +139,17 @@ export function buildReport(eng: Engine, unit: string, per: Period, M: string[],
             })
         const mix = eng.medicineMix(unit, per)
         if (mix.length) m.tables.push({ title: 'Antimalarials given', head: ['Medicine', 'Records'], rows: mix.map((x) => [{ v: x.label }, { v: x.n }]) })
+    }
+    const audit = dataAudit(eng, unit, per)
+    if (audit) {
+        const found = audit.issues.filter((x) => x.n == null || x.n > 0)
+        if (found.length)
+            m.tables.push({
+                title: `Data audit — ${name}`,
+                head: ['Possible entry problem', 'Entries', 'Facilities', 'Effect on MARS'],
+                rows: found.map((x) => [{ v: x.title }, { v: x.n }, { v: x.byFacility.length || null }, { v: x.effect }]),
+                note: 'Checks on data entry, not on care; each needs confirming at the facility. Reasons and facility lists are on the Data audit page.',
+            })
     }
     return m
 }

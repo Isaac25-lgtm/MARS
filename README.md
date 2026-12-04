@@ -62,6 +62,7 @@ worth following up.
 | **Treatment & stock** | Was an antimalarial recorded for positive patients? Which ones? Was less given than prescribed? Which facilities ran out of AL or RDTs? |
 | **Map** | Where are the repeat positives (red = most, yellow = fewer, green = none) and where is positivity high, by sub-county or district? |
 | **Data quality** | Which facilities are using eRegisters, and where are results missing, visits doubled or stock values impossible? |
+| **Data audit** | Which entries look wrong, how many, where, and what each does to the figures: species that are implausible for Uganda (exact binomial test), AL quantities above any full course, possible wrong strength, medicines not linked to a visit or given after a negative test, blank results, double entries and impossible stock values. Each check states its basis. |
 | **Report** | Key findings, with downloads in Word, PowerPoint and Excel |
 | **Ask MARS** | Plain-language questions about the figures, answered from the dashboard with a link to the right page |
 

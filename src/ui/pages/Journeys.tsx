@@ -8,6 +8,7 @@ import { loadJourney } from '../../data/loader'
 import { loadPeople, personDetail, personLabel, personOf } from '../../data/people'
 import { anonId, type RawEvent } from '../../data/transform'
 import { evidence, repeatSlideNote, repeatSpecies, visitKey, type Engine, type Evidence } from '../../engine/engine'
+import { dataAudit, probableStrength } from '../../engine/audit'
 import { dayLabel, mlab } from '../../engine/periods'
 import { Caution, PageHead, TestFilterSelect } from '../common'
 import { fint, fmt } from '../format'
@@ -403,6 +404,10 @@ function DeepDive({ person, visits, identified }: { person: string; visits: Visi
     const weight = last.find((v) => v.weight)?.weight
     const month = (d: string) => ({ id: d.slice(0, 7), label: d.slice(0, 7), months: [d.slice(0, 4) + d.slice(5, 7)] })
     const places = [...new Map(pairs.flatMap((r) => [r.first, r.second]).map((e) => [e.ou + '|' + e.d.slice(0, 7), e])).values()]
+    // species entries that fail the plausibility check at the facilities involved (all loaded months)
+    const doubtful = new Set(
+        [...new Set(pairs.flatMap((r) => [r.first.ou, r.second.ou]))].filter((ou) => dataAudit(eng, ou, { id: 'all', label: 'all', months: ds.months })?.speciesFlagged.has(ou))
+    )
     return (
         <div className="dd">
             <div className="dd-card">
@@ -416,6 +421,9 @@ function DeepDive({ person, visits, identified }: { person: string; visits: Visi
                             {repeatSpecies(r) ? ` · ${speciesLabel(repeatSpecies(r))} (${r.second.species ? 'return visit' : 'earlier visit'})` : ''}
                             {repeatSlideNote(r) && ` · ${repeatSlideNote(r)}`}
                         </div>
+                        {repeatSpecies(r) && (doubtful.has(r.second.ou) || doubtful.has(r.first.ou)) && (
+                            <div className="bad">The species may be mis-recorded: this facility records far more non-falciparum species than expected (see Data audit). The evidence level depends on it.</div>
+                        )}
                     </div>
                 ))}
             </div>
@@ -445,6 +453,11 @@ function DeepDive({ person, visits, identified }: { person: string; visits: Visi
                                                     <div className={c.given < c.want ? 'bad' : ''}>
                                                         {v!.weight} kg: a full course is {c.want} mg {c.part}; {c.given} mg given
                                                         {c.given < c.want ? ' (less than a full course)' : ''}
+                                                    </div>
+                                                )}
+                                                {c && c.given < c.want && probableStrength(m.code, Number(m.qty), c.want) && (
+                                                    <div>
+                                                        The same number of {probableStrength(m.code, Number(m.qty), c.want)} tablets would be a full course, so the strength may have been selected wrongly (see Data audit).
                                                     </div>
                                                 )}
                                             </div>

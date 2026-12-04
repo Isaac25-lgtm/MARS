@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { DRUG_GROUPS, EVIDENCE, evidence, REPEAT, repeatSpecies, repeatSlideNote, slideAtRepeat, slidePositiveAtRepeat, type DrugOutcome, type Evidence } from '../../engine/engine'
+import { dataAudit } from '../../engine/audit'
 import { dayLabel } from '../../engine/periods'
 import { CountBars, DataTable, LineChart } from '../charts'
 import { Caution, Kpi, monthPers, PageHead, TestFilterSelect } from '../common'
@@ -59,6 +60,8 @@ export function Repeats() {
     const filterLabel = TEST_FILTERS.find((f) => f.id === st.testFilter)?.label || ''
     const list = showAll ? shownPairs : shownPairs.slice(0, 40)
     const tiers = ([1, 2, 3, 4, 5] as Evidence[]).map((t) => ({ t, pairs: pairs.filter((r) => r.ev === t) }))
+    const audit = dataAudit(eng, u, { id: 'all', label: 'all', months: ds.months })
+    const doubtful = tiers[3].pairs.filter((r) => audit?.speciesFlagged.has(r.second.ou) || audit?.speciesFlagged.has(r.first.ou)).length
 
     const drugs = eng.drugOutcomes(u, CUR)!
     const drug = (id: string, d = drugs) => d.rows.find((r) => r.id === id)!
@@ -102,6 +105,11 @@ export function Repeats() {
                                         <td style={{ textAlign: 'left' }}>
                                             <EvidenceTag tier={t} />
                                             <div className="ev-why">{EVIDENCE[t].label}</div>
+                                            {t === 4 && doubtful > 0 && (
+                                                <div className="ev-why bad">
+                                                    {fint(doubtful)} of these come from facilities whose species entries look doubtful (see Data audit): they may be P. falciparum.
+                                                </div>
+                                            )}
                                         </td>
                                         <td>{fint(ps.length)}</td>
                                     </tr>
