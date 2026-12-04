@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { Engine } from '../src/engine/engine'
+import { Engine, evidence, slideAtRepeat } from '../src/engine/engine'
 import { makeDataset } from './helpers'
 
 const FX = join(__dirname, 'fixtures-synthetic')
@@ -26,6 +26,14 @@ describe('engine reproduces the Python reference', () => {
             expect({ encounters: s.encounters, positivePatients: s.positivePatients, suspectedPatients: s.suspectedPatients, suspectedPairs: s.suspectedPairs, treated: s.treated, al: s.al }).toEqual({
                 encounters: want.encounters, positivePatients: want.positivePatients, suspectedPatients: want.suspectedPatients, suspectedPairs: want.suspectedPairs, treated: want.treated, al: want.al,
             })
+            const pairs = E.repeatsIn(u, p)
+            const tiers: Record<string, number> = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 }
+            for (const r of pairs) tiers[evidence(r)]++
+            expect(tiers).toEqual(want.evidence)
+            expect(pairs.filter(slideAtRepeat).length).toBe(want.slideAtRepeat)
+            const d = E.drugOutcomes(u, p)!
+            expect(d.pending).toBe(want.pending)
+            expect(Object.fromEntries(d.rows.map((r) => [r.id, [r.visits, r.repeats]]))).toEqual(want.drugs)
         })
     }
     it('same-day issues and repeat pairs', () => {

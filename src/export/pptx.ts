@@ -46,7 +46,8 @@ export async function buildPptx(m: SectionModel, mapPng?: string): Promise<Blob>
         })
     }
     m.tables.forEach((t) => {
-        const per = 13
+        const wide = t.head.length > 8
+        const per = wide ? 5 : 13
         const body = t.rows
         for (let start = 0; start < Math.max(1, body.length); start += per) {
             const s = pptx.addSlide({ masterName: 'MOH' })
@@ -57,7 +58,7 @@ export async function buildPptx(m: SectionModel, mapPng?: string): Promise<Blob>
             )
             const firstW = t.head.length > 8 ? 2.2 : 3
             const restW = (12.5 - firstW) / Math.max(1, t.head.length - 1)
-            s.addTable([head, ...rows], { x: 0.4, y: 0.9, w: 12.5, colW: [firstW, ...Array(t.head.length - 1).fill(restW)], fontSize: t.head.length > 12 ? 7 : t.head.length > 8 ? 8.5 : 10.5, border: { type: 'solid', color: 'FFFFFF', pt: 1 }, autoPage: false })
+            s.addTable([head, ...rows], { x: 0.4, y: 0.9, w: 12.5, colW: [firstW, ...Array(t.head.length - 1).fill(restW)], fontSize: t.head.length > 12 ? 7 : t.head.length > 8 ? 8.5 : 10.5, border: { type: 'solid', color: 'FFFFFF', pt: 1 }, autoPage: wide, ...(wide ? { autoPageRepeatHeader: true, autoPageSlideStartY: 0.9, h: 5.5 } : {}) })
             if (t.note && start + per >= body.length) s.addText(t.note, { x: 0.4, y: 6.7, w: 12.5, h: 0.3, fontSize: 9, italic: true, color: '5B6B7D' })
         }
     })

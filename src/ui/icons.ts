@@ -7,6 +7,7 @@ export const NAV: { page: string; label: string; svg: string }[] = [
     { page: 'treatment', label: 'Treatment & stock', svg: '<rect x="3" y="9" width="18" height="7" rx="3.5" transform="rotate(-35 12 12.5)"/><path d="M9.5 8.5l5 7"/>' },
     { page: 'map', label: 'Map', svg: '<path d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2z"/><path d="M9 4v14M15 6v14"/>' },
     { page: 'dq', label: 'Data quality', svg: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M12 8v5M12 16h.01"/>' },
+    { page: 'audit', label: 'Data audit', svg: '<path d="M9 3h6l1 2h3v16H5V5h3z"/><path d="M9 12l2 2 4-4"/>' },
     { page: 'report', label: 'Report', svg: '<path d="M6 3h9l4 4v14H6z"/><path d="M9 12h7M9 16h7M9 8h3"/>' },
 ]
 

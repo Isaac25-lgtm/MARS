@@ -1,10 +1,71 @@
 import { StackedMonths, LineChart } from '../charts'
+import { REPEAT } from '../../engine/engine'
 import { Caution, Findings, Kpi, monthPers, PageHead } from '../common'
 import { fint, fmt } from '../format'
-import { findings, SUSPECTED_DEF, topFacilities } from '../insights'
+import { findings, repeatAlert, SUSPECTED_DEF, topFacilities } from '../insights'
 import { Panel, SourceNote } from '../Layout'
 import { MapView } from '../maps'
 import { useStore } from '../store'
+
+/** Front-page alert: patients positive again and where they are. The dot pulses while there are any. */
+function RepeatAlertPanel() {
+    const { eng, st, CUR, select, go } = useStore()
+    const a = repeatAlert(eng, st.unit, CUR)
+    const live = a.people > 0
+    const partial = a.coverage === 'some'
+    return (
+        <div className={`alert-panel${live ? ' live' : ''}`} role="status" aria-live="polite">
+            <div className="al-head">
+                <span className={`al-dot${live ? ' pulse' : ''}`} aria-hidden="true" />
+                <b>Patients positive again</b>
+                <span className="muted"> · {CUR.label}</span>
+            </div>
+            {a.coverage === 'none' ? (
+                <p className="muted">Choose a district to load its patient records. Repeat positives are found from patient records.</p>
+            ) : !a.observed ? (
+                <p className="muted">No activity is available for this period in the loaded patient records.</p>
+            ) : (
+                <>
+                    <div className="al-big">
+                        <span className="al-n">{fint(a.people)}</span>
+                        <span>
+                            {a.people === 1 ? 'patient' : 'patients'} tested positive again {REPEAT.min}–{REPEAT.max} days after an earlier positive
+                            {a.pairs > a.people ? ` (${fint(a.pairs)} times)` : ''}
+                        </span>
+                    </div>
+                    {live && (
+                        <div className="al-ev">
+                            <span className={`ev ${a.slideConfirmed ? 'ev2' : 'ev5'}`}>{fint(a.slideConfirmed)} confirmed by a positive slide (B/s)</span>
+                            <span className={`ev ${a.strongest ? 'ev1' : 'ev5'}`}>{fint(a.strongest)} positive slide after an ACT, P. falciparum recorded at the return or earlier visit</span>
+                        </div>
+                    )}
+                    {live && (
+                        <ul className="al-places">
+                            {a.places.slice(0, 6).map((x) => (
+                                <li key={x.id}>
+                                    <a href="#" onClick={(e) => (e.preventDefault(), select(x.id), go('repeats'))}>
+                                        {x.name}
+                                    </a>
+                                    <b>{fint(x.n)}</b>
+                                </li>
+                            ))}
+                            {a.places.length > 6 && <li className="muted">and {fint(a.places.length - 6)} more places</li>}
+                        </ul>
+                    )}
+                    {partial && (
+                        <p className="note">
+                            From patient records loaded for {fint(a.loadedDistricts)} of {fint(a.districts)} reporting areas. Choose a district to add it.
+                        </p>
+                    )}
+                    <button type="button" className="more-btn" onClick={() => go('repeats')}>
+                        {live ? 'See the patients, strongest evidence first →' : 'Open Positive again →'}
+                    </button>
+                </>
+            )}
+            <Caution />
+        </div>
+    )
+}
 
 export function Overview() {
     const { eng, st, CUR, M, select, go } = useStore()
@@ -27,6 +88,17 @@ export function Overview() {
                 <Kpi label="AL stock-outs" value={s.reporters.al ? fint(s.out.al) : '—'} sub={s.reporters.al ? `of ${fint(s.reporters.al)} facilities with valid AL data` : 'AL stock-out figures unavailable'} page="treatment" />
             </div>
             <SourceNote source={t.source} />
+            <div className="grid3 g-two">
+                <RepeatAlertPanel />
+                <Panel
+                    title={eng.patientCoverage(u) === 'none' ? 'Test positivity by area' : 'Patients positive again, by area'}
+                    sub={eng.patientCoverage(u) === 'none' ? '%' : 'red = most, yellow = fewer, green = none'}
+                    name="Overview map"
+                    details="map"
+                >
+                    <MapView metric={eng.patientCoverage(u) === 'none' ? 'positivity' : 'suspected'} per={CUR} H={380} />
+                </Panel>
+            </div>
             <div className="grid3">
                 <Panel title="Malaria tests by month" sub="positive and negative" name="Malaria tests by month" details="testing">
                     <StackedMonths months={M} selected={CUR.months} series={[monthly.map((x) => x.pos), monthly.map((x) => x.neg)]} colors={['#c0392b', '#9fb7cc']} names={['Positive', 'Negative']} />
@@ -67,14 +139,9 @@ export function Overview() {
                     <Caution />
                 </Panel>
             </div>
-            <div className="grid3 g-two">
-                <Panel title="Key findings" name="Key findings" details="report">
-                    <Findings items={findings(eng, u, CUR, M)} />
-                </Panel>
-                <Panel title="Test positivity by area" name="Positivity map" details="map">
-                    <MapView metric="positivity" per={CUR} H={380} />
-                </Panel>
-            </div>
+            <Panel title="Key findings" name="Key findings" details="report">
+                <Findings items={findings(eng, u, CUR, M)} />
+            </Panel>
         </div>
     )
 }

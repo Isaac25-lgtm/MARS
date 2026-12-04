@@ -14,7 +14,7 @@ export async function buildDocx(m: SectionModel, images: { title: string; png: A
     children.push(new Paragraph({ children: [new TextRun({ text: 'Ministry of Health · Uganda', bold: true, color: 'B8892E', size: 22 })] }))
     children.push(new Paragraph({ heading: HeadingLevel.TITLE, children: [new TextRun({ text: m.title, bold: true, color: NAVY, size: 44 })] }))
     children.push(new Paragraph({ spacing: { after: 200 }, children: [new TextRun({ text: `${m.unit} · ${m.period}${m.comparison ? ` · compared with ${m.comparison}` : ''}`, size: 24, color: '3A4A5C' })] }))
-    children.push(new Paragraph({ spacing: { after: 240 }, children: [new TextRun({ text: `Source: eRegisters (DHIS2), read live with the author's eRegisters permissions. Patients appear only as anonymous IDs. Generated ${m.generatedAt} by ${m.generatedBy}.`, size: 18, italics: true, color: '5B6B7D' })] }))
+    children.push(new Paragraph({ spacing: { after: 240 }, children: [new TextRun({ text: `Source: eRegisters (DHIS2), read live with the author's eRegisters permissions. ${m.identified ? 'Patients are named: handle this report as confidential.' : 'Patients appear only as anonymous IDs.'} Generated ${m.generatedAt} by ${m.generatedBy}.`, size: 18, italics: true, color: '5B6B7D' })] }))
     if (m.kpis.length) {
         children.push(new Paragraph({ heading: HeadingLevel.HEADING_1, children: [new TextRun({ text: 'Key indicators', color: NAVY })] }))
         const cols = 4
@@ -38,10 +38,9 @@ export async function buildDocx(m: SectionModel, images: { title: string; png: A
     }
     m.tables.forEach((t, ti) => {
         children.push(new Paragraph({ heading: HeadingLevel.HEADING_2, spacing: { before: 280 }, children: [new TextRun({ text: t.title, color: NAVY })] }))
-        const small = t.head.length > 8
         const head = new TableRow({
             tableHeader: true,
-            children: t.head.map((h) => new TableCell({ shading: { type: ShadingType.CLEAR, color: 'auto', fill: NAVY }, borders: { top: border, bottom: border, left: border, right: border }, children: [cellP(h, { bold: true, color: 'FFFFFF', size: small ? 13 : 16, align: AlignmentType.CENTER })] })),
+            children: t.head.map((h) => new TableCell({ shading: { type: ShadingType.CLEAR, color: 'auto', fill: NAVY }, borders: { top: border, bottom: border, left: border, right: border }, children: [cellP(h, { bold: true, color: 'FFFFFF', size: 16, align: AlignmentType.CENTER })] })),
         })
         const body = t.rows.map(
             (r) =>
@@ -51,7 +50,7 @@ export async function buildDocx(m: SectionModel, images: { title: string; png: A
                             new TableCell({
                                 shading: c.band ? { type: ShadingType.CLEAR, color: 'auto', fill: BAND_HEX[c.band] } : undefined,
                                 borders: { top: border, bottom: { style: BorderStyle.SINGLE, size: 2, color: 'E3E9F0' }, left: border, right: border },
-                                children: [cellP(fmtCell(c.v, c.band), { bold: c.bold || (!!c.band && c.band !== 'N'), color: c.band ? BAND_TEXT(c.band) : undefined, size: small ? 13 : 16, align: i === 0 ? AlignmentType.LEFT : AlignmentType.CENTER })],
+                                children: [cellP(fmtCell(c.v, c.band), { bold: c.bold || (!!c.band && c.band !== 'N'), color: c.band ? BAND_TEXT(c.band) : undefined, size: 16, align: i === 0 ? AlignmentType.LEFT : AlignmentType.CENTER })],
                             })
                     ),
                 })

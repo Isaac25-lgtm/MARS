@@ -7,13 +7,14 @@ import type { Period } from '../engine/types'
 import { Rich } from './common'
 import { fint, fmt } from './format'
 import { CAUTION, topFacilities } from './insights'
+import { dataAudit } from '../engine/audit'
 import { useStore, type Page } from './store'
 
 const SUGG = ['How many tested positive again this month?', 'Which facilities have the most patients positive again?', 'Positivity last month', 'Is antimalarial resistance confirmed?', 'AL stock-outs', 'Tests with no result', 'Show me patient journeys']
 /** A named period that is not loaded: answered with "no data", never silently replaced by another period. */
 const NO_PERIOD: Period = { id: 'none', label: 'that period', months: [] }
 type Msg = { me: boolean; text: string; go?: { unit: string; page: Page; period?: Period } }
-const PAGE_NAME: Record<Page, string> = { overview: 'Overview', testing: 'Testing', repeats: 'Positive again', journeys: 'Patient journeys', treatment: 'Treatment & stock', map: 'Map', dq: 'Data quality', report: 'Report' }
+const PAGE_NAME: Record<Page, string> = { overview: 'Overview', testing: 'Testing', repeats: 'Positive again', journeys: 'Patient journeys', treatment: 'Treatment & stock', map: 'Map', dq: 'Data quality', audit: 'Data audit', report: 'Report' }
 
 export function findPeriod(t: string, P: PeriodSets): Period | null {
     let m: RegExpMatchArray | null
@@ -73,7 +74,7 @@ export default function Ask() {
         if (!per.months.length) return { me: false, text: `There is no data for ${per.label} yet. eRegisters data in MARS run from ${P.all.label.replace(' (all data)', '')}.` }
         const name = ds.units[u]?.name || ''
         const where = `**${name}**, ${per.label}`
-        const PG: [Page, RegExp][] = [['journeys', /journey|history|timeline/], ['repeats', /again|repeat|return|came back|recurr|suspect/], ['treatment', /treat|antimalarial|\bal\b|artemether|lumefantrine|medicine|stock/], ['dq', /quality|no result|blank|duplicate|same.?day|missing/], ['map', /\bmaps?\b/], ['testing', /test|positiv|rdt|microscop|slide|b\/s/], ['overview', /overview|summary|home/]]
+        const PG: [Page, RegExp][] = [['journeys', /journey|history|timeline/], ['repeats', /again|repeat|return|came back|recurr|suspect/], ['treatment', /treat|antimalarial|\bal\b|artemether|lumefantrine|medicine|stock/], ['audit', /audit|wrong|error|mistake|species|strength|wrongly/], ['dq', /quality|no result|blank|duplicate|same.?day|missing/], ['map', /\bmaps?\b/], ['testing', /test|positiv|rdt|microscop|slide|b\/s/], ['overview', /overview|summary|home/]]
         const topic = (PG.find(([, re]) => re.test(t)) || [null])[0]
         if (/\b(open|go to|take me|show me|navigate)\b/.test(t) && topic) return { me: false, text: `Opening **${PAGE_NAME[topic]}** for ${where}.`, go: { unit: u, period: per, page: topic } }
         const tt = eng.testing(u, per)
@@ -106,6 +107,16 @@ export default function Ask() {
             }
             if (!p) return { me: false, text: needP }
             return { me: false, text: `${where}: an antimalarial was recorded for **${fmt(p.treatedPct)}%** of positive visits; artemether/lumefantrine for **${fmt(p.alPct)}%**. A record shows what was entered, not that it was taken.`, go: { unit: u, period: per, page: 'treatment' } }
+        }
+        if (topic === 'audit') {
+            const a = dataAudit(eng, u, per)
+            if (!a) return { me: false, text: needP }
+            const found = a.issues.filter((i) => i.n == null || i.n > 0).sort((x, y) => (y.n ?? 0) - (x.n ?? 0))
+            return {
+                me: false,
+                text: `${where}: **${fint(found.length)}** kinds of possible entry error. ${found.slice(0, 4).map((i) => `${i.title}: **${i.n == null ? 'yes' : fint(i.n)}**`).join(' · ')}.${a.speciesFlagged.size ? ` **${fint(a.speciesFlagged.size)}** facilities record species that look wrong.` : ''}`,
+                go: { unit: u, period: per, page: 'audit' },
+            }
         }
         if (topic === 'dq') {
             if (tt.blankOld == null) return { me: false, text: `The count of tests missing a result after 7 days is unavailable for ${where}.`, go: { unit: u, period: per, page: 'dq' } }

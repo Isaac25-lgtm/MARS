@@ -8,6 +8,7 @@ import { LoadRing } from './ui/charts'
 import { InstallPrompt } from './ui/Install'
 import { DistrictBar, Footer, Sidebar, Topbar } from './ui/Layout'
 import { DataQuality } from './ui/pages/DataQuality'
+import { DataAudit } from './ui/pages/DataAudit'
 import { Journeys } from './ui/pages/Journeys'
 import { MapPage } from './ui/pages/MapPage'
 import { Overview } from './ui/pages/Overview'
@@ -163,6 +164,7 @@ function Shell() {
                         {page === 'treatment' && <Treatment />}
                         {page === 'map' && <MapPage />}
                         {page === 'dq' && <DataQuality />}
+                        {page === 'audit' && <DataAudit />}
                         {page === 'report' && <Report />}
                     </main>
                     <Footer />

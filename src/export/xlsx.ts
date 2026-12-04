@@ -67,7 +67,7 @@ export async function buildXlsx(m: SectionModel): Promise<Blob> {
                     cell.font = { bold: c.band !== 'N' || !!c.bold, color: { argb: 'FF' + BAND_TEXT(c.band) } }
                 }
                 if (typeof c.v === 'number') cell.numFmt = c.band || !Number.isInteger(c.v) ? '#,##0.0' : '#,##0'
-                if (i > 0) cell.alignment = { horizontal: 'center' }
+                if (t.head.length > 8 || i > 0) cell.alignment = { horizontal: i === 0 ? 'left' : 'center', wrapText: t.head.length > 8 }
             })
         })
         ws.columns.forEach((col, i) => (col.width = i === 0 ? 34 : Math.max(12, Math.min(26, (t.head[i] || '').length + 2))))

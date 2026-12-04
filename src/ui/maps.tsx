@@ -1,6 +1,8 @@
 // Maps: districts (bundled boundaries, same IDs as eRegisters) or, inside a loaded district, its sub-counties (from
-// eRegisters), with health facilities as points. A neutral colour scale is used: MARS has no approved malaria targets,
-// so darker means "more", never "worse". Grey = no data, never zero.
+// eRegisters), with health facilities as points. Testing measures use a neutral scale (darker = more, never "worse").
+// Patients positive again use red / yellow / green (owner, 4 Dec 2026): green = none, and the places with any are split
+// into the top half (red) and the rest (yellow). The colours compare places in view; they are not approved thresholds.
+// Grey = no data, never zero.
 import geometry from '../assets/geometry.json'
 import type { Engine } from '../engine/engine'
 import type { Period } from '../engine/types'
@@ -24,9 +26,17 @@ export const METRICS: Record<MapMetric, { label: string; unit: string; patient?:
     suspected: { label: 'Patients positive again (7–28 days)', unit: '', patient: true },
 }
 const PALETTE = ['#e3eef4', '#b4d3e2', '#7fb1cc', '#4a88ad', '#1f5c82']
+export const RAG = { red: '#d64541', yellow: '#f2c94c', green: '#7cc47f', none: '#e9ebee' } as const
+/** Red / yellow / green for counts of patients positive again: green none, red the top half of places with any. */
+export function ragOf(values: (number | null)[]): (v: number | null) => keyof typeof RAG {
+    const any = values.filter((v): v is number => v != null && v > 0).sort((a, b) => b - a)
+    const cut = any.length ? any[Math.ceil(any.length / 2) - 1] : Infinity
+    return (v) => (v == null ? 'none' : v === 0 ? 'green' : v >= cut ? 'red' : 'yellow')
+}
+export const RAG_LABEL = { red: 'Most patients positive again', yellow: 'Fewer', green: 'None', none: 'No data' } as const
 
 export function metricValue(eng: Engine, uid: string, per: Period, k: MapMetric): number | null {
-    if (k === 'suspected') return eng.patients(uid, per)?.suspectedPatients ?? null
+    if (k === 'suspected') return eng.repeatPeople(uid, per)
     const t = eng.testing(uid, per)
     return k === 'positivity' ? t.positivity : k === 'pos' ? t.pos : t.tests
 }
@@ -64,33 +74,40 @@ function classes(vals: number[]): number[] {
 }
 
 /** Which areas to draw for the selected place. */
-export function mapAreas(eng: Engine, unit: string): { level: 'subcounty' | 'district'; ids: string[]; feats: Feature[] } {
-    const ds = eng.ds
-    const d = eng.districtOf(unit)
-    if (d && ds.patientDistricts.includes(d)) {
-        const subs = eng.subunits(d).filter((s) => ds.subcountyShapes[s])
-        if (subs.length) return { level: 'subcounty', ids: subs, feats: subs.map((s) => ({ id: s, ...ds.subcountyShapes[s] })) }
+export function mapAreas(eng: Engine, unit: string): { level: 'facility' | 'subcounty' | 'district'; ids: string[]; feats: Feature[] } {
+    const { ds } = eng
+    const facilities = eng.facilities(unit)
+    const level = ds.units[unit]?.level
+    const district = eng.districtOf(unit)
+    if (level >= 4 || (district && ds.patientDistricts.includes(district))) {
+        const subs = level === 5 ? [unit] : eng.subunits(unit).filter(id => ds.units[id]?.level === 5)
+        if (subs.length && subs.every(id => ds.subcountyShapes[id])) {
+            return { level: 'subcounty', ids: subs, feats: subs.map(id => ({ id, ...ds.subcountyShapes[id] })) }
+        }
+        if (level >= 4) return { level: 'facility', ids: facilities, feats: [] }
     }
-    const scope = d ? [d] : Object.values(ds.units).filter((u) => u.level === 3).map((u) => u.id)
-    const set = new Set(scope)
-    const feats = GEO.districts.filter((f) => set.has(f.id))
-    return { level: 'district', ids: feats.map((f) => f.id), feats }
+    const ids = [...new Set(facilities.map(f => eng.districtOf(f)).filter((id): id is string => !!id))]
+    const scope = new Set(ids)
+    return { level: 'district', ids, feats: GEO.districts.filter(f => scope.has(f.id)) }
 }
 
 export function MapView({ metric, per, H = 460, W = 640, showPoints = true }: { metric: MapMetric; per: Period; H?: number; W?: number; showPoints?: boolean }) {
     const { eng, ds, st, select } = useStore()
     const tip = useTip()
     const { ids, feats, level } = mapAreas(eng, st.unit)
-    if (!feats.length) return <p className="muted">No boundaries are available for this place.</p>
     const vals = new Map(ids.map((id) => [id, metricValue(eng, id, per, metric)]))
     const nums = [...vals.values()].filter((v): v is number => v != null)
     const br = classes(nums)
-    const colour = (v: number | null) => (v == null ? '#e9ebee' : PALETTE[br.filter((b) => v > b).length])
-    const facs = showPoints ? ids.flatMap((id) => eng.facilities(id)).filter((f) => ds.points[f]) : []
+    const rag = metric === 'suspected' ? ragOf([...vals.values()]) : null
+    const colour = (v: number | null) => (rag ? RAG[rag(v)] : v == null ? '#e9ebee' : PALETTE[br.filter((b) => v > b).length])
+    const facs = showPoints || level === 'facility' ? eng.facilities(st.unit).filter(f => ds.points[f]) : []
+    if (!feats.length && !facs.length) return <p className="muted">No mapped locations are available for this place.</p>
     const pts = facs.map((f) => ds.points[f] as Pt)
     const P = projector(extent(feats, pts), W, H, 14)
-    const fpos = new Map(facs.map((f) => [f, eng.testing(f, per).pos]))
+    // circles: positive tests, or patients positive again on the red / yellow / green map
+    const fpos = new Map(facs.map((f) => [f, level === 'facility' ? vals.get(f) ?? null : rag ? metricValue(eng, f, per, 'suspected') : eng.testing(f, per).pos]))
     const maxPos = Math.max(1, ...[...fpos.values()].map((n) => n ?? 0))
+    const circleLabel = level === 'facility' ? METRICS[metric].label : rag ? 'Patients positive again' : 'Positive malaria tests'
     const m = METRICS[metric]
     const txt = (v: number | null) => (v == null ? 'no data' : m.unit === '%' ? `${fmt(v)}%` : fint(v))
     return (
@@ -121,20 +138,21 @@ export function MapView({ metric, per, H = 460, W = 640, showPoints = true }: { 
                 {facs.map((f) => {
                     const [x, y] = ds.points[f] as Pt
                     const n = fpos.get(f) ?? null
+                    if (rag && !n && level !== 'facility') return null
                     return (
                         <circle
                             key={f}
                             cx={P.px(x)}
                             cy={P.py(y)}
                             r={2.5 + 9 * Math.sqrt((n ?? 0) / maxPos)}
-                            fill={n == null ? '#e9ebee' : 'rgba(217,130,43,.55)'}
-                            stroke={n == null ? '#818895' : '#a35b12'}
+                            fill={level === 'facility' ? colour(n) : n == null ? '#e9ebee' : rag ? 'rgba(90,15,15,.75)' : 'rgba(217,130,43,.55)'}
+                            stroke={n == null ? '#818895' : rag ? '#fff' : '#a35b12'}
                             strokeWidth={0.8}
                             {...tip(
                                 <>
                                     <b>{ds.units[f]?.name}</b>
                                     <br />
-                                    Positive malaria tests: {n == null ? 'no data' : fint(n)}
+                                    {circleLabel}: {n == null ? 'no data' : fint(n)}
                                 </>
                             )}
                             onClick={() => select(f)}
@@ -151,6 +169,18 @@ export function MapView({ metric, per, H = 460, W = 640, showPoints = true }: { 
                         ) : null
                     })}
             </svg>
+            {rag ? (
+                <div className="legend">
+                    {(['red', 'yellow', 'green', 'none'] as const).map((k) => (
+                        <span key={k}>
+                            <i style={{ background: RAG[k] }} />
+                            {RAG_LABEL[k]}
+                        </span>
+                    ))}
+                    {level !== 'facility' && facs.length > 0 && <span className="muted">dark circles = health facilities with patients positive again</span>}
+                    <span className="muted">Colours compare the places on this map; they are not approved thresholds.</span>
+                </div>
+            ) : (
             <div className="legend">
                 {br.length > 0 &&
                     PALETTE.map((c, i) => (
@@ -163,8 +193,9 @@ export function MapView({ metric, per, H = 460, W = 640, showPoints = true }: { 
                     <i style={{ background: '#e9ebee' }} />
                     no data
                 </span>
-                {showPoints && facs.length > 0 && <span className="muted">circles = health facilities, sized by positive tests</span>}
+                {level !== 'facility' && showPoints && facs.length > 0 && <span className="muted">circles = health facilities, sized by positive tests</span>}
             </div>
+            )}
         </div>
     )
 }
