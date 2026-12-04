@@ -58,9 +58,10 @@ export const isAL = (code: string) => /lumefantrine/i.test(ANTIMALARIALS[code] |
 export const medicineGroup = (code: string): string => {
     const n = (ANTIMALARIALS[code] || '').toLowerCase()
     if (n.includes('lumefantrine')) return 'Artemether/lumefantrine (AL)'
-    if (n.includes('dihydroartemisinin') || n.includes('piperaquine')) return 'Dihydroartemisinin/piperaquine (DHA-PPQ)'
+    if (n.includes('dihydroartemisinin')) return 'Dihydroartemisinin/piperaquine (DHA-PPQ)'
     if (n.includes('artesunate') && (n.includes('injection') || n.includes('rectal'))) return 'Artesunate (severe malaria)'
-    if (n.includes('artesunate')) return 'Artesunate combinations'
+    // artesunate-amodiaquine, artesunate-pyronaridine, artemisinin-piperaquine, arterolane-piperaquine
+    if (n.includes('/') && (n.includes('artesunate') || n.includes('piperaquine'))) return 'Other ACTs'
     if (n.includes('artemether')) return 'Artemether injection'
     if (n.includes('quinine')) return 'Quinine'
     return 'Other antimalarial'
@@ -73,6 +74,36 @@ export const STOCK = {
     rdt: { consumed: 'oCtCwUE7utd', daysOut: 'SBbhtV3VJvj', onHand: 'HhhkiZDx1vo', label: 'Malaria RDTs' },
 } as const
 export const HMIS105 = { confirmed: 'wUDxFVBapIc', opdDataset: 'RtEYsASU7PG', commoditiesDataset: 'VDhwrW9DiC1' } as const
+
+/**
+ * Extra visit, laboratory and medicine fields shown in one patient's deep dive (verified on live records, 4 Dec 2026).
+ * They arrive with that patient's journey only and are never cached. Screening items unrelated to malaria (HIV, PrEP,
+ * mental health, substance use, cancer) are not shown.
+ */
+export const DETAIL = {
+    age: 'zxJ9SDZtKUS',
+    weight: 'scpPwoNsS27',
+    temperature: 'tRXiL9yZ7kL',
+    symptoms: 'ZznYqd15BxB',
+    patientType: 'lFKnsWk3TxJ',
+    referralIn: 'EzGu4kzZZTz',
+    transferIn: 'oq1cXo6VYUb',
+    emergency: 'VwgjHqghswM',
+    outcome: 'WE19mnVVSpq',
+    nutrition: 'Cls8oXQSsAm',
+    ward: 'raVgmNQfj3X',
+    admitted: 'BEBI1UjXzcD',
+    discharged: 'EyEYBJDeRGS',
+    ipdStatus: 'bQEXxjuUCvm',
+    dischargeDx: 'vAmwljQTAAZ',
+    transfusion: 'KZYXPNAuOyZ',
+    specimenRejected: 'schokr9ilwl',
+    dose: 'rMzh1XY71NH',
+    frequency: 'drR97X1jrUl',
+    duration: 'thCWPmyamn2',
+} as const
+/** Laboratory tests whose results are not shown in the deep dive (unrelated to malaria and sensitive). */
+export const HIDDEN_RESULTS = /hiv|syphilis|hepatitis|hbsag|vdrl|tpha|rpr/i
 
 /** Person attributes, requested ONLY when identified display is switched on (MoH hosting). */
 export const PERSON_ATTRIBUTES = {

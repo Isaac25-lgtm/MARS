@@ -43,6 +43,63 @@ const zero = (): Tally => ({ tests: 0, rdt: 0, bs: 0, pcr: 0, pos: 0, neg: 0, po
 
 export const visitKey = (parent: string | null | undefined, event: string) => parent?.trim() || 'test:' + event
 
+// ---------- the drug given at a positive visit (agreed 4 Dec 2026) ----------
+// AL and DHA-PPQ are the first-line ACTs in Uganda. A visit with both, or with any other antimalarial only, is "other".
+export type DrugGroup = 'al' | 'dha' | 'other' | 'none'
+export const DRUG_GROUPS: { id: DrugGroup; label: string }[] = [
+    { id: 'al', label: 'Artemether/lumefantrine (AL)' },
+    { id: 'dha', label: 'Dihydroartemisinin/piperaquine (DHA-PPQ)' },
+    { id: 'other', label: 'Other antimalarial, or more than one ACT' },
+    { id: 'none', label: 'No antimalarial recorded' },
+]
+const AL_GROUP = 'Artemether/lumefantrine (AL)'
+const DHA_GROUP = 'Dihydroartemisinin/piperaquine (DHA-PPQ)'
+const ACT_GROUPS = new Set([AL_GROUP, DHA_GROUP, 'Other ACTs'])
+export function drugGroup(e: Pick<Encounter, 'meds'>): DrugGroup {
+    const al = e.meds.includes(AL_GROUP)
+    const dha = e.meds.includes(DHA_GROUP)
+    if (al && !dha) return 'al'
+    if (dha && !al) return 'dha'
+    return e.meds.length ? 'other' : 'none'
+}
+export const hadACT = (e: Pick<Encounter, 'meds'>): boolean => e.meds.some((m) => ACT_GROUPS.has(m))
+
+// ---------- how strong the evidence behind a repeat positive is (ordering only, no threshold) ----------
+// A slide (microscopy) shows live parasites; an HRP2 RDT can stay positive for weeks after cure. Species other than
+// P. falciparum point to relapse (vivax, ovale) or a long-lasting infection (malariae) more than to treatment failure.
+export type Evidence = 1 | 2 | 3 | 4 | 5
+export const EVIDENCE: Record<Evidence, { short: string; label: string }> = {
+    1: { short: 'Strongest', label: 'Slide-confirmed P. falciparum after an ACT' },
+    2: { short: 'Strong', label: 'Slide-confirmed after an ACT (species not recorded or mixed)' },
+    3: { short: 'Slide, no ACT', label: 'Slide-confirmed, but no ACT recorded at the earlier visit' },
+    4: { short: 'Other species', label: 'Not P. falciparum: more likely a relapse or long-lasting infection than treatment failure' },
+    5: { short: 'Not slide-confirmed', label: 'Not confirmed by slide: an RDT can stay positive after cure' },
+}
+/** The species recorded for a repeat: at the repeat visit, otherwise at the earlier one. */
+export const repeatSpecies = (r: Pick<RepeatPair, 'first' | 'second'>): string | undefined => r.second.species || r.first.species
+export const isOtherSpecies = (sp: string | undefined): boolean => !!sp && !/falciparum|mixed/i.test(sp)
+export function evidence(r: Pick<RepeatPair, 'first' | 'second'>): Evidence {
+    const sp = repeatSpecies(r)
+    if (isOtherSpecies(sp)) return 4
+    if (!r.second.methods.includes('bs')) return 5
+    if (!hadACT(r.first)) return 3
+    return sp && /falciparum/i.test(sp) && !/mixed/i.test(sp) ? 1 : 2
+}
+/** A positive slide at the repeat visit, any species. */
+export const slidePositiveAtRepeat = (r: Pick<RepeatPair, 'second'>): boolean => r.second.methods.includes('bs')
+/** A slide was taken at the repeat visit (positive or not). */
+export const slideAtRepeat = (r: Pick<RepeatPair, 'second'>): boolean => r.second.allMethods.includes('bs')
+
+export interface DrugOutcome {
+    id: DrugGroup
+    label: string
+    /** positive visits with this drug whose 28-day follow-up has ended */
+    visits: number
+    /** of those, visits followed by another positive 7–28 days later */
+    repeats: number
+    pct: number | null
+}
+
 // The earliest positive test determines the encounter's date and facility everywhere.
 function positiveEncounter(key: string, positives: Test[], allMethods: Set<Test['m']>, medicines: Med[]): Encounter {
     positives.sort((a, b) => a.d.localeCompare(b.d))
@@ -95,6 +152,8 @@ export class Engine {
     private medsByMonth: FacilityMonthIndex<Med>
     private multiByFacility = new Map<string, Set<string>>()
     readonly medsByVisit = new Map<string, Med[]>()
+    /** keys of positive encounters followed by another positive 7–28 days later */
+    private followed = new Set<string>()
 
     constructor(ds: Dataset) {
         this.ds = ds
@@ -226,6 +285,7 @@ export class Engine {
                 if (gap >= REPEAT.min && gap <= REPEAT.max) {
                     this.repeatsByMonth.add(es[i].ou, monthOf(es[i].d), this.repeats.length)
                     this.repeats.push({ p, first: es[i - 1], second: es[i], gap })
+                    this.followed.add(es[i - 1].key)
                 }
             }
         }
@@ -321,6 +381,29 @@ export class Engine {
             sameDay: this.sameDayIn(uid, per).length,
             multiFacility: this.multiFacilityPeople(uid, per),
         }
+    }
+
+    /**
+     * Repeats by the drug given at the earlier positive. Counted where and when the drug was given (the earlier visit),
+     * unlike "positive again", which is counted at the second positive. Visits less than 28 days before the load date are
+     * left out of both counts, because a repeat could still happen. Null without full patient coverage.
+     */
+    drugOutcomes(uid: string, per: Period): { rows: DrugOutcome[]; pending: number } | null {
+        if (this.patientCoverage(uid) !== 'all') return null
+        const rows = DRUG_GROUPS.map(({ id, label }) => ({ id, label, visits: 0, repeats: 0, pct: null as number | null }))
+        const at = new Map(rows.map((r) => [r.id, r]))
+        let pending = 0
+        for (const e of this.encountersIn(uid, per)) {
+            if (daysBetween(e.d, this.ds.today) < REPEAT.max) {
+                pending++
+                continue
+            }
+            const row = at.get(drugGroup(e))!
+            row.visits++
+            if (this.followed.has(e.key)) row.repeats++
+        }
+        for (const r of rows) r.pct = pct(r.repeats, r.visits)
+        return { rows, pending }
     }
 
     // ---------- facility status: is the facility using eRegisters that month? ----------

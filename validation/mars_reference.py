@@ -7,6 +7,14 @@ It implements the agreed rules (2 Dec 2026) directly from their wording:
     positive happened;
   - separate visits with malaria tests by one person on one day are a data issue (never a repeat);
   - treated = an antimalarial recorded on the same visit as the positive encounter.
+Added 4 Dec 2026:
+  - drug outcome: positive encounters grouped by the drug recorded on that visit (AL only, DHA-PPQ only, other or both,
+    none), counted where and when that visit happened, leaving out visits less than 28 days before the load date; a
+    visit "repeats" when it is the earlier half of a repeat pair;
+  - evidence order of a repeat pair: 4 if the species (repeat visit, else earlier visit) is recorded and is neither
+    P. falciparum nor mixed; else 5 if no positive slide at the repeat; else 3 if no ACT at the earlier visit; else 1 if
+    the species is P. falciparum, otherwise 2;
+  - slide at repeat: any slide (positive or not) recorded on the repeat visit.
 
 Usage:
     python validation/mars_reference.py make-fixture test/fixtures-synthetic/dataset.json   # synthetic data, fixed seed
@@ -67,8 +75,29 @@ def make_fixture(path: str) -> None:
             d = d + timedelta(days=rnd.choice([0, 3, 9, 14, 21, 27, 28, 29, 40, 60]))
             if d > date(2026, 11, 30):
                 break
+    sp_rnd = random.Random(4122026)  # species on positive slides, drawn separately so the rest of the fixture is unchanged
+    species = ["Plasmodium falciparum", "Plasmodium falciparum", "Plasmodium falciparum", "Plasmodium malariae", "Plasmodium ovale", "Mixed infection", None]
+    for t in tests:
+        if t["m"] == "bs" and t["r"] == "pos":
+            sp = sp_rnd.choice(species)
+            if sp:
+                t["sp"] = sp
     json.dump({"units": units, "tests": tests, "meds": meds, "today": "2026-12-02"}, open(path, "w"), indent=0)
     print(f"wrote {len(tests)} tests, {len(meds)} medicines for 400 synthetic people -> {path}")
+
+
+NAMES = json.load(open(__file__.rsplit("validation", 1)[0] + "src/config/antimalarials.json", encoding="utf-8"))
+
+
+def drug_kind(code: str) -> str:
+    n = NAMES.get(code, "").lower()
+    if "lumefantrine" in n:
+        return "al"
+    if "dihydroartemisinin" in n:
+        return "dha"
+    if "/" in n and ("artesunate" in n or "piperaquine" in n):
+        return "act"
+    return "x"
 
 
 def golden(src: str, out: str) -> None:
@@ -83,17 +112,27 @@ def golden(src: str, out: str) -> None:
             med_visits[m["v"]].append(m)
     # positive encounters
     enc = {}
-    for t in tests:
+    all_methods = defaultdict(set)
+    for i, t in enumerate(tests):
+        key = (t["p"], t["v"] or "test:" + t["id"])
+        all_methods[key].add(t["m"])
         if t["r"] != "pos":
             continue
-        key = (t["p"], t["v"] or "test:" + t["id"])
-        e = enc.setdefault(key, {"p": t["p"], "ou": t["ou"], "d": t["d"], "v": t["v"]})
+        e = enc.setdefault(key, {"p": t["p"], "ou": t["ou"], "d": t["d"], "v": t["v"], "pos": []})
+        e["pos"].append((t["d"], i, t))
         if t["d"] < e["d"]:
             e["d"], e["ou"] = t["d"], t["ou"]
-    for e in enc.values():
+    for key, e in enc.items():
+        e["key"] = key
         ms = med_visits.get(e["v"], []) if e["v"] else []
         e["treated"] = bool(ms)
         e["al"] = any(m["code"] in ("M04A03501A730E", "M04A03501A731E") for m in ms)
+        kinds = {drug_kind(m["code"]) for m in ms}
+        e["drug"] = "al" if "al" in kinds and "dha" not in kinds else "dha" if "dha" in kinds and "al" not in kinds else "other" if ms else "none"
+        e["act"] = bool(kinds & {"al", "dha", "act"})
+        e["methods"] = {t["m"] for _, _, t in e["pos"]}
+        e["all"] = all_methods[key]
+        e["sp"] = next((t["sp"] for _, _, t in sorted(e["pos"], key=lambda x: (x[0], x[1])) if t.get("sp")), None)
     by_p = defaultdict(list)
     for (p, k), e in enc.items():
         by_p[p].append((e["d"], f"{p}|{k}", e))
@@ -103,7 +142,18 @@ def golden(src: str, out: str) -> None:
         for (_, _, a), (_, _, b) in zip(es, es[1:]):
             g = days(a["d"], b["d"])
             if MIN_GAP <= g <= MAX_GAP:
-                pairs.append({"p": p, "first": a["d"], "second": b["d"], "ou": b["ou"], "gap": g})
+                pairs.append({"p": p, "first": a["d"], "second": b["d"], "ou": b["ou"], "gap": g, "a": a, "b": b})
+    followed = {x["a"]["key"] for x in pairs}
+
+    def tier(x) -> int:
+        sp = x["b"]["sp"] or x["a"]["sp"]
+        if sp and "falciparum" not in sp.lower() and "mixed" not in sp.lower():
+            return 4
+        if "bs" not in x["b"]["methods"]:
+            return 5
+        if not x["a"]["act"]:
+            return 3
+        return 1 if sp and "falciparum" in sp.lower() and "mixed" not in sp.lower() else 2
     visits_day = defaultdict(set)
     for t in tests:
         visits_day[(t["p"], t["d"])].add(t["v"] or "test:" + t["id"])
@@ -129,6 +179,14 @@ def golden(src: str, out: str) -> None:
                 "encounters": len(es), "positivePatients": len(people),
                 "suspectedPatients": len({x["p"] for x in ps}), "suspectedPairs": len(ps),
                 "treated": sum(e["treated"] for e in es), "al": sum(e["al"] for e in es),
+                "evidence": {str(k): sum(tier(x) == k for x in ps) for k in range(1, 6)},
+                "slideAtRepeat": sum("bs" in x["b"]["all"] for x in ps),
+                "pending": sum(days(e["d"], D["today"]) < MAX_GAP for e in es),
+                "drugs": {
+                    g: [sum(1 for e in done if e["drug"] == g), sum(1 for e in done if e["drug"] == g and e["key"] in followed)]
+                    for done in [[e for e in es if days(e["d"], D["today"]) >= MAX_GAP]]
+                    for g in ("al", "dha", "other", "none")
+                },
             }
     json.dump({"results": result, "sameDay": same_day, "pairs": len(pairs)}, open(out, "w"), indent=1, sort_keys=True)
     print(f"golden: {len(result)} place-period results, {len(pairs)} repeat pairs, {len(same_day)} same-day issues -> {out}")

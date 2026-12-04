@@ -1,6 +1,8 @@
 // Maps: districts (bundled boundaries, same IDs as eRegisters) or, inside a loaded district, its sub-counties (from
-// eRegisters), with health facilities as points. A neutral colour scale is used: MARS has no approved malaria targets,
-// so darker means "more", never "worse". Grey = no data, never zero.
+// eRegisters), with health facilities as points. Testing measures use a neutral scale (darker = more, never "worse").
+// Patients positive again use red / yellow / green (owner, 4 Dec 2026): green = none, and the places with any are split
+// into the top half (red) and the rest (yellow). The colours compare places in view; they are not approved thresholds.
+// Grey = no data, never zero.
 import geometry from '../assets/geometry.json'
 import type { Engine } from '../engine/engine'
 import type { Period } from '../engine/types'
@@ -24,6 +26,14 @@ export const METRICS: Record<MapMetric, { label: string; unit: string; patient?:
     suspected: { label: 'Patients positive again (7–28 days)', unit: '', patient: true },
 }
 const PALETTE = ['#e3eef4', '#b4d3e2', '#7fb1cc', '#4a88ad', '#1f5c82']
+export const RAG = { red: '#d64541', yellow: '#f2c94c', green: '#7cc47f', none: '#e9ebee' } as const
+/** Red / yellow / green for counts of patients positive again: green none, red the top half of places with any. */
+export function ragOf(values: (number | null)[]): (v: number | null) => keyof typeof RAG {
+    const any = values.filter((v): v is number => v != null && v > 0).sort((a, b) => b - a)
+    const cut = any.length ? any[Math.ceil(any.length / 2) - 1] : Infinity
+    return (v) => (v == null ? 'none' : v === 0 ? 'green' : v >= cut ? 'red' : 'yellow')
+}
+export const RAG_LABEL = { red: 'Most patients positive again', yellow: 'Fewer', green: 'None', none: 'No patient records' } as const
 
 export function metricValue(eng: Engine, uid: string, per: Period, k: MapMetric): number | null {
     if (k === 'suspected') return eng.patients(uid, per)?.suspectedPatients ?? null
@@ -85,12 +95,15 @@ export function MapView({ metric, per, H = 460, W = 640, showPoints = true }: { 
     const vals = new Map(ids.map((id) => [id, metricValue(eng, id, per, metric)]))
     const nums = [...vals.values()].filter((v): v is number => v != null)
     const br = classes(nums)
-    const colour = (v: number | null) => (v == null ? '#e9ebee' : PALETTE[br.filter((b) => v > b).length])
+    const rag = metric === 'suspected' ? ragOf([...vals.values()]) : null
+    const colour = (v: number | null) => (rag ? RAG[rag(v)] : v == null ? '#e9ebee' : PALETTE[br.filter((b) => v > b).length])
     const facs = showPoints ? ids.flatMap((id) => eng.facilities(id)).filter((f) => ds.points[f]) : []
     const pts = facs.map((f) => ds.points[f] as Pt)
     const P = projector(extent(feats, pts), W, H, 14)
-    const fpos = new Map(facs.map((f) => [f, eng.testing(f, per).pos]))
+    // circles: positive tests, or patients positive again on the red / yellow / green map
+    const fpos = new Map(facs.map((f) => [f, rag ? metricValue(eng, f, per, 'suspected') : eng.testing(f, per).pos]))
     const maxPos = Math.max(1, ...[...fpos.values()].map((n) => n ?? 0))
+    const circleLabel = rag ? 'Patients positive again' : 'Positive malaria tests'
     const m = METRICS[metric]
     const txt = (v: number | null) => (v == null ? 'no data' : m.unit === '%' ? `${fmt(v)}%` : fint(v))
     return (
@@ -121,20 +134,21 @@ export function MapView({ metric, per, H = 460, W = 640, showPoints = true }: { 
                 {facs.map((f) => {
                     const [x, y] = ds.points[f] as Pt
                     const n = fpos.get(f) ?? null
+                    if (rag && !n) return null
                     return (
                         <circle
                             key={f}
                             cx={P.px(x)}
                             cy={P.py(y)}
                             r={2.5 + 9 * Math.sqrt((n ?? 0) / maxPos)}
-                            fill={n == null ? '#e9ebee' : 'rgba(217,130,43,.55)'}
-                            stroke={n == null ? '#818895' : '#a35b12'}
+                            fill={n == null ? '#e9ebee' : rag ? 'rgba(90,15,15,.75)' : 'rgba(217,130,43,.55)'}
+                            stroke={n == null ? '#818895' : rag ? '#fff' : '#a35b12'}
                             strokeWidth={0.8}
                             {...tip(
                                 <>
                                     <b>{ds.units[f]?.name}</b>
                                     <br />
-                                    Positive malaria tests: {n == null ? 'no data' : fint(n)}
+                                    {circleLabel}: {n == null ? 'no data' : fint(n)}
                                 </>
                             )}
                             onClick={() => select(f)}
@@ -151,6 +165,18 @@ export function MapView({ metric, per, H = 460, W = 640, showPoints = true }: { 
                         ) : null
                     })}
             </svg>
+            {rag ? (
+                <div className="legend">
+                    {(['red', 'yellow', 'green', 'none'] as const).map((k) => (
+                        <span key={k}>
+                            <i style={{ background: RAG[k] }} />
+                            {RAG_LABEL[k]}
+                        </span>
+                    ))}
+                    {facs.length > 0 && <span className="muted">dark circles = health facilities with patients positive again</span>}
+                    <span className="muted">Colours compare the places on this map; they are not approved thresholds.</span>
+                </div>
+            ) : (
             <div className="legend">
                 {br.length > 0 &&
                     PALETTE.map((c, i) => (
@@ -165,6 +191,7 @@ export function MapView({ metric, per, H = 460, W = 640, showPoints = true }: { 
                 </span>
                 {showPoints && facs.length > 0 && <span className="muted">circles = health facilities, sized by positive tests</span>}
             </div>
+            )}
         </div>
     )
 }

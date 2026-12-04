@@ -45,3 +45,45 @@ details summary{cursor:pointer;margin:8px 0;font-size:13px;color:#1f5c82}
 
 /* narrow patients panel: the test filter takes its own full-width line instead of being cut off */
 .journeys .ph h3 .insel{flex:1 1 100%;min-width:0;max-width:100%}
+
+/* evidence behind a repeat positive (1 strongest … 5 weakest) */
+.ev{display:inline-block;white-space:nowrap;font-size:11.5px;font-weight:700;padding:1px 8px;border-radius:999px;border:1px solid transparent}
+.ev1{background:#fde4e1;color:#8f1d14;border-color:#f2a49c}
+.ev2{background:#fdeee0;color:#8a4300;border-color:#f3c08e}
+.ev3{background:#fff6d6;color:#6b5200;border-color:#ecd27a}
+.ev4{background:#efe9f7;color:#4d2f7a;border-color:#cbb8e6}
+.ev5{background:#eef2f6;color:#4a5a6a;border-color:#d3dde7}
+.ev-tbl td{vertical-align:top;padding-top:6px;padding-bottom:6px}
+.ev-why{font-size:12px;color:var(--ink2);margin-top:2px;line-height:1.35}
+.section-h{margin:22px 0 4px;font-size:17px;color:#0b2545}
+
+/* front-page alert: patients positive again */
+.alert-panel{border-radius:14px;padding:14px 18px;background:#fff;border:1px solid #dbe3ec;box-shadow:0 1px 2px rgba(11,37,69,.06)}
+.alert-panel.live{border:2px solid #d64541;animation:al-glow 2.4s ease-in-out infinite}
+.al-head{display:flex;align-items:center;gap:8px;font-size:15px;color:#0b2545}
+.al-dot{width:12px;height:12px;border-radius:50%;background:#7cc47f;flex:none}
+.al-dot.pulse{background:#d64541;animation:al-pulse 1.4s ease-out infinite}
+.al-big{display:flex;align-items:baseline;gap:12px;margin:10px 0 6px;line-height:1.35}
+.al-n{font-size:46px;font-weight:800;color:#b3261e;font-variant-numeric:tabular-nums;line-height:1}
+.al-ev{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 8px}
+.al-places{list-style:none;margin:6px 0 10px;padding:0;columns:2;column-gap:22px}
+.al-places li{display:flex;justify-content:space-between;gap:10px;padding:4px 0;border-bottom:1px solid #eef2f6;break-inside:avoid;font-size:13.5px}
+.al-places a{color:#1f5c82}
+@keyframes al-pulse{0%{box-shadow:0 0 0 0 rgba(214,69,65,.65)}70%{box-shadow:0 0 0 12px rgba(214,69,65,0)}100%{box-shadow:0 0 0 0 rgba(214,69,65,0)}}
+@keyframes al-glow{0%,100%{box-shadow:0 0 0 0 rgba(214,69,65,.0)}50%{box-shadow:0 0 0 5px rgba(214,69,65,.18)}}
+@media (prefers-reduced-motion:reduce){.alert-panel.live,.al-dot.pulse{animation:none}}
+@media (max-width:700px){.al-places{columns:1}}
+.rag-dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:7px;vertical-align:0}
+
+/* patient deep dive */
+.dd{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px;margin:4px 0 14px}
+.dd-card{border:1px solid #dbe3ec;border-radius:10px;padding:9px 12px;background:#fafcfe;font-size:13px;line-height:1.5}
+.dd-card h4{margin:0 0 4px;font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--ink2)}
+.dd-card .bad{color:#b3261e;font-weight:700}
+.t-meta{font-size:12px;color:var(--ink2)}
+.t-other{font-size:12.5px;color:#34495e}
+.t-adm{margin-top:3px;font-size:12.5px;padding:3px 8px;border-left:3px solid #d9822b;background:#fff7ee}
+.t-short{color:#b3261e;font-weight:600}
+.ev-tbl{width:100%;table-layout:fixed}
+.ev-tbl th:last-child,.ev-tbl td:last-child{width:70px}
+.ev-tbl td:first-child,.ev-tbl .ev-why{white-space:normal;overflow-wrap:anywhere}

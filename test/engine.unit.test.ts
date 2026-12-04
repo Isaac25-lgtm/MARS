@@ -111,3 +111,74 @@ describe('line-list filter by test type (B/s or RDT)', async () => {
         expect(testFilterCounts(pairs)).toEqual({ all: 3, bs: 2, bsRepeat: 1, rdt: 1 })
     })
 })
+
+describe('repeats by the drug given at the earlier positive (4 Dec 2026)', async () => {
+    const { drugGroup, evidence, slideAtRepeat } = await import('../src/engine/engine')
+    const AL = 'M04A03501A730E'
+    const DHA = 'M04A03507A745E'
+    const QUININE = 'M04A03308A465E'
+    // one person per case: first positive with a drug, second positive (RDT) 14 days later or none
+    const visit = (p: string, d: string, code?: string, o: Partial<Parameters<typeof test>[3]> = {}) => {
+        const v = `${p}-${d}`
+        return { t: test(p, d, 'pos', { v, ...o }), m: code ? [med(p, d, v, code)] : [] }
+    }
+    const build = (rows: ReturnType<typeof visit>[], today = '2026-12-02') =>
+        new Engine(makeDataset(UNITS, rows.map((r) => r.t), rows.flatMap((r) => r.m), today))
+
+    it('groups visits by drug and counts those followed by a positive 7–28 days later', () => {
+        const E = build([
+            visit('A', '2026-08-01', AL), visit('A', '2026-08-15'),
+            visit('B', '2026-08-01', AL),
+            visit('C', '2026-08-01', DHA), visit('C', '2026-08-30'), // 29 days: not a repeat
+            visit('D', '2026-08-01', QUININE), visit('D', '2026-08-10'),
+            visit('E', '2026-08-01'),
+        ])
+        const d = E.drugOutcomes('D', per(['202608']))!
+        const row = (id: string) => d.rows.find((r) => r.id === id)!
+        expect([row('al').visits, row('al').repeats, row('al').pct]).toEqual([2, 1, 50])
+        expect([row('dha').visits, row('dha').repeats]).toEqual([1, 0])
+        expect([row('other').visits, row('other').repeats]).toEqual([1, 1])
+        // E's visit plus the untreated second visits of A, C and D
+        expect([row('none').visits, row('none').repeats]).toEqual([4, 0])
+    })
+    it('counts the drug where and when it was given, not at the repeat', () => {
+        const E = build([visit('A', '2026-08-25', AL), visit('A', '2026-09-05', undefined, { ou: 'F3' })])
+        expect(E.drugOutcomes('S1', per(['202608']))!.rows[0]).toMatchObject({ visits: 1, repeats: 1 })
+        expect(E.drugOutcomes('S2', per(['202609']))!.rows[0]).toMatchObject({ visits: 0, repeats: 0 })
+    })
+    it('leaves out visits whose 28-day follow-up has not ended', () => {
+        const E = build([visit('A', '2026-11-10', AL), visit('B', '2026-11-04', AL)], '2026-12-02')
+        const d = E.drugOutcomes('D', per(['202611']))!
+        expect(d.pending).toBe(1)
+        expect(d.rows[0].visits).toBe(1)
+    })
+    it('a visit with both AL and DHA-PPQ is "other"', () => {
+        expect(drugGroup({ meds: ['Artemether/lumefantrine (AL)', 'Dihydroartemisinin/piperaquine (DHA-PPQ)'] })).toBe('other')
+        expect(drugGroup({ meds: ['Artemether/lumefantrine (AL)', 'Artesunate (severe malaria)'] })).toBe('al')
+        expect(drugGroup({ meds: [] })).toBe('none')
+    })
+
+    const pair = (second: { methods: string[]; allMethods?: string[]; species?: string }, firstMeds: string[], firstSpecies?: string) => ({
+        first: { methods: ['rdt'], allMethods: ['rdt'], meds: firstMeds, species: firstSpecies },
+        second: { methods: second.methods, allMethods: second.allMethods || second.methods, meds: [], species: second.species },
+    }) as any
+    const ACT = ['Artemether/lumefantrine (AL)']
+    it.each([
+        ['slide P. falciparum after an ACT', pair({ methods: ['bs'], species: 'Plasmodium falciparum' }, ACT), 1],
+        ['slide, species not recorded, after an ACT', pair({ methods: ['bs'] }, ACT), 2],
+        ['slide, mixed infection, after an ACT', pair({ methods: ['bs'], species: 'Mixed infection' }, ACT), 2],
+        ['slide after an ACT recorded as another ACT', pair({ methods: ['bs'] }, ['Other ACTs']), 2],
+        ['slide, quinine only before', pair({ methods: ['bs'], species: 'Plasmodium falciparum' }, ['Quinine']), 3],
+        ['slide, nothing recorded before', pair({ methods: ['bs'] }, []), 3],
+        ['slide P. ovale after an ACT', pair({ methods: ['bs'], species: 'Plasmodium ovale' }, ACT), 4],
+        ['RDT repeat, P. malariae at the earlier visit', pair({ methods: ['rdt'] }, ACT, 'Plasmodium malariae'), 4],
+        ['RDT repeat after an ACT', pair({ methods: ['rdt'] }, ACT), 5],
+        ['RDT positive, slide negative at the repeat', pair({ methods: ['rdt'], allMethods: ['rdt', 'bs'] }, ACT), 5],
+    ])('evidence: %s', (_, r, want) => {
+        expect(evidence(r)).toBe(want)
+    })
+    it('a slide taken at the repeat counts whether or not it was positive', () => {
+        expect(slideAtRepeat(pair({ methods: ['rdt'], allMethods: ['rdt', 'bs'] }, ACT))).toBe(true)
+        expect(slideAtRepeat(pair({ methods: ['rdt'] }, ACT))).toBe(false)
+    })
+})

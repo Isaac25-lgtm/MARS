@@ -55,12 +55,12 @@ worth following up.
 
 | Page | The question it answers |
 | --- | --- |
-| **Overview** | How much malaria are we testing and finding, and where should I look first? |
+| **Overview** | How much malaria are we testing and finding, and where should I look first? An alert at the top shows how many patients tested positive again and where, next to a red / yellow / green map. |
 | **Testing** | How many RDTs and blood slides (B/s), what share positive, by month and by facility? |
-| **Positive again** | Who tested positive again 7–28 days after an earlier positive, where, by which test, and was an antimalarial recorded the first time? Filter to **microscopy (B/s) clients**, B/s at the repeat visit, or RDT only. |
-| **Patient journeys** | For each such patient: every visit, test, result, species and medicine, in date order |
+| **Positive again** | Who tested positive again 7–28 days after an earlier positive, where, by which test, and was an antimalarial recorded the first time? Patients are listed **strongest evidence first** (below), with species, and can be filtered to **microscopy (B/s) clients**, B/s at the repeat visit, or RDT only. A second section compares repeats **by the drug given at the earlier positive** (AL, DHA-PPQ), by place and by month. |
+| **Patient journeys** | A deep dive on each such patient: every visit, diagnosis, symptom, test, medicine (dose, prescribed, given) and admission, in date order; whether the antimalarial dose was a full course for the patient's weight; and what was happening at the facility at the time (stock-outs, positivity, other repeats) |
 | **Treatment & stock** | Was an antimalarial recorded for positive patients? Which ones? Was less given than prescribed? Which facilities ran out of AL or RDTs? |
-| **Map** | Where are the positives and repeat positives, by sub-county or district? |
+| **Map** | Where are the repeat positives (red = most, yellow = fewer, green = none) and where is positivity high, by sub-county or district? |
 | **Data quality** | Which facilities are using eRegisters, and where are results missing, visits doubled or stock values impossible? |
 | **Report** | Key findings, with downloads in Word, PowerPoint and Excel |
 | **Ask MARS** | Plain-language questions about the figures, answered from the dashboard with a link to the right page |
@@ -84,6 +84,10 @@ These rules were agreed on 2 December 2026 and checked against live data.
 | A test with **no result after 7 days** is a data issue, never a negative | A blank counted as negative would lower positivity. |
 | **Treated** = an antimalarial entered on the same visit as the positive test | "Not recorded" is shown as not recorded, never as "not treated". A recorded medicine also does not prove the patient took it. |
 | A facility that did not report stock is **"not reported"**, never "in stock" | Silence is not stock. |
+| **Evidence order** of a repeat: 1 slide-confirmed *P. falciparum* after an ACT · 2 slide-confirmed after an ACT, species not recorded or mixed · 3 slide-confirmed, no ACT recorded · 4 another species · 5 not confirmed by slide | A slide shows live parasites; an HRP2 RDT can stay positive for weeks after cure. *P. vivax* and *P. ovale* relapse and *P. malariae* persists, so they are listed apart from *falciparum*. This is an order for follow-up, not a threshold. |
+| **By drug**: of positive visits with AL (or DHA-PPQ), the share followed by another positive 7–28 days later, counted where and when the drug was given | Visits from the last 28 days are left out, because a repeat could still happen. |
+| **Map colours** for repeat positives: green none; places with any split into the top half (red) and the rest (yellow) | They compare places on the map with each other. They are not approved thresholds. |
+| **Full course** for AL and DHA-PPQ tablets checked against WHO weight bands, in mg of artemether or dihydroartemisinin | Under-dosing is a known cause of treatment failure, and eRegisters records weight and quantity given. |
 
 ---
 
