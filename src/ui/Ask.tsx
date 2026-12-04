@@ -1,8 +1,8 @@
 // Ask MARS: answers questions about the dashboard's figures for any place and period the account can see, and opens the
-// right page. Recognised questions are answered here, from the calculation engine. Other questions ("why", "explain",
-// "compare", anything not recognised) go to DeepSeek through the gateway when a key is configured, with aggregate
-// statements only; the model may quote a statement only by reference, and any other number or a claim of resistance is
-// dropped (src/ai/factReferences.ts).
+// right page. When a DeepSeek key is configured, DeepSeek answers every question (owner, 4 Dec 2026) through the
+// gateway, with aggregate statements only; the engine's own answer to the question, when it has one, is the first
+// statement. The model may quote a statement only by reference, and any other number or a claim of resistance is
+// dropped (src/ai/factReferences.ts). Without a key, or if DeepSeek fails, the engine answers.
 import { useEffect, useRef, useState } from 'react'
 import { REPEAT } from '../engine/engine'
 import { customPeriod, MON, type PeriodSets } from '../engine/periods'
@@ -19,8 +19,6 @@ const SUGG = ['How many tested positive again this month?', 'Which facilities ha
 /** A named period that is not loaded: answered with "no data", never silently replaced by another period. */
 const NO_PERIOD: Period = { id: 'none', label: 'that period', months: [] }
 type Msg = { me: boolean; text: string; go?: { unit: string; page: Page; period?: Period }; lines?: string[]; ai?: boolean; pending?: boolean }
-/** Questions that ask for interpretation go to DeepSeek even when a figure could be looked up. */
-const EXPLAIN = /\b(why|explain|what should|recommend|suggest|compare|summari[sz]e|interpret|what does|how come|reasons?|causes?|advise|meaning|what next|priorit)/i
 
 /** Ask DeepSeek through the gateway. Returns the lines that survive the fact-reference checks, or null. */
 async function askAI(question: string, place: string, period: string, facts: string[]): Promise<{ lines: string[]; page: Page | null } | null> {
@@ -167,8 +165,8 @@ export default function Ask() {
             a = null
         }
         const navigate = /\b(open|go to|take me|show me|navigate)\b/i.test(text)
-        // DeepSeek for questions MARS does not recognise, and for interpretation ("why", "explain", "compare", ...)
-        const useAI = aiOn && !navigate && (!a || EXPLAIN.test(text)) && !(a && /resistan|not working|stopped working|failing|failure/i.test(text))
+        // DeepSeek answers every question when configured; "open ..." requests still go straight to the page
+        const useAI = aiOn && !navigate
         if (useAI) {
             const t = ' ' + text.toLowerCase() + ' '
             const u = findUnit(t) || st.unit
@@ -177,7 +175,9 @@ export default function Ask() {
                 setMsgs((m) => [...m, { me: true, text }, { me: false, text: `There is no data for ${per.label} yet.` }])
                 return
             }
-            const facts = askFacts(eng, u, per, S.M)
+            // the engine's exact answer comes first, so the precise figure asked for can always be quoted
+            const own = a?.text ? a.text.replace(/\*\*/g, '') : null
+            const facts = [...(own ? [own] : []), ...askFacts(eng, u, per, S.M)].slice(0, 40)
             const id = Date.now()
             setMsgs((m) => [...m, { me: true, text }, { me: false, text: 'Thinking…', pending: true, ai: true, lines: [String(id)] }])
             const done = (msg: Msg) => setMsgs((m) => m.map((x) => (x.pending && x.lines?.[0] === String(id) ? msg : x)))
@@ -185,7 +185,7 @@ export default function Ask() {
                 .then((res) =>
                     done(
                         res
-                            ? { me: false, text: '', lines: res.lines, ai: true, go: res.page ? { unit: u, period: per, page: res.page } : undefined }
+                            ? { me: false, text: '', lines: res.lines, ai: true, go: res.page ? { unit: u, period: per, page: res.page } : a?.go }
                             : a || { me: false, text: 'I could not answer that from the dashboard figures. Try naming a place, a period or a topic such as testing, patients positive again, treatment or data audit.' }
                     )
                 )
