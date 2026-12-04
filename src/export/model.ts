@@ -2,7 +2,7 @@
 // PowerPoint and Excel are generated from this model only, so the numbers in every file equal the numbers on screen.
 // Exports are aggregate by default: patients appear as anonymous IDs, or by name when identified display is on.
 import { anonId } from '../data/transform'
-import { evidence, EVIDENCE, REPEAT, repeatSpecies, slideAtRepeat, type Engine } from '../engine/engine'
+import { evidence, EVIDENCE, REPEAT, repeatSpecies, repeatSlideNote, type Engine } from '../engine/engine'
 import { dayLabel, mlab, reportingTime } from '../engine/periods'
 import type { Band, Period } from '../engine/types'
 import { fint, fmt } from '../ui/format'
@@ -125,8 +125,8 @@ export function buildReport(eng: Engine, unit: string, per: Period, M: string[],
         m.tables.push({
             title: `Patients positive again within ${REPEAT.min}–${REPEAT.max} days${label === anonId ? ' (anonymous IDs)' : ''}, strongest evidence first`,
             head: ['Evidence', 'Patient', 'Health facility', 'First positive', 'Positive again', 'Days apart', 'Test at first positive', 'Test at repeat', 'Species', 'Microscopy (B/s) client', 'Antimalarial at first visit'],
-            rows: pairs.map((r) => [{ v: `${r.ev} · ${EVIDENCE[r.ev].short}` }, { v: label(r.p) }, { v: ds.units[r.second.ou]?.name || '' }, { v: dayLabel(r.first.d) }, { v: dayLabel(r.second.d) }, { v: r.gap }, { v: testNames(r.first.methods) }, { v: testNames(r.second.methods) + (slideAtRepeat(r) && !r.second.methods.includes('bs') ? ' (slide negative)' : '') }, { v: repeatSpecies(r) || 'not recorded' }, { v: usesBs(r) ? 'Yes' : 'No' }, { v: r.first.antimalarial ? r.first.meds.join(', ') : 'not recorded' }]),
-            note: `${CAUTION} Evidence levels 1–5 are explained in the notes.`,
+            rows: pairs.map((r) => [{ v: `${r.ev} · ${EVIDENCE[r.ev].short}` }, { v: label(r.p) }, { v: ds.units[r.second.ou]?.name || '' }, { v: dayLabel(r.first.d) }, { v: dayLabel(r.second.d) }, { v: r.gap }, { v: testNames(r.first.methods) }, { v: testNames(r.second.methods) + (repeatSlideNote(r) ? ` (${repeatSlideNote(r)})` : '') }, { v: repeatSpecies(r) || 'not recorded' }, { v: usesBs(r) ? 'Yes' : 'No' }, { v: r.first.antimalarial ? r.first.meds.join(', ') : 'not recorded' }]),
+            note: `${CAUTION} Species comes from the return visit when recorded, otherwise the earlier positive. Evidence levels 1–5 are explained in the notes.`,
         })
         const drugs = eng.drugOutcomes(unit, per)
         if (drugs)

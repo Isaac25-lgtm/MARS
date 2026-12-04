@@ -3,11 +3,11 @@
 // Identified: names and every person detail are shown, and nothing in the journey is hidden.
 import { useDataEngine } from '@dhis2/app-runtime'
 import { useEffect, useMemo, useState } from 'react'
-import { ANTIMALARIALS, classifyResult, DE, DETAIL, HIDDEN_RESULTS, MALARIA_DIAGNOSES, MALARIA_TESTS, MEDICINE_OPTION_SET, patientLink, STAGES } from '../../config/eregisters'
+import { ANTIMALARIALS, classifyResult, DE, DETAIL, HIDDEN_RESULTS, MALARIA_DIAGNOSES, MALARIA_TESTS, MEDICINE_OPTION_SET, patientLink, PROGRAM, STAGES } from '../../config/eregisters'
 import { loadJourney } from '../../data/loader'
 import { loadPeople, personDetail, personLabel, personOf } from '../../data/people'
 import { anonId, type RawEvent } from '../../data/transform'
-import { evidence, repeatSpecies, slideAtRepeat, visitKey, type Engine, type Evidence } from '../../engine/engine'
+import { evidence, repeatSlideNote, repeatSpecies, visitKey, type Engine, type Evidence } from '../../engine/engine'
 import { dayLabel, mlab } from '../../engine/periods'
 import { Caution, PageHead, TestFilterSelect } from '../common'
 import { fint, fmt } from '../format'
@@ -48,13 +48,18 @@ export interface Visit {
     dx: string[]
     symptoms: string[]
     age?: number
+    ageRecorded?: string
     weight?: string
     temp?: string
     /** new or returning patient, referred in, transferred in, emergency */
     flags: string[]
     outcome?: string
     admission?: { ward?: string; admitted?: string; discharged?: string; status?: string; dx: string[]; transfusion?: string }
+    /** every other recorded value (identified display only: the gateway passes them through only then) */
+    extra: { de: string; value: string }[]
 }
+/** Data elements MARS already shows in its own words; anything else recorded goes to "All other recorded details". */
+const SHOWN = new Set<string>([...Object.values(DE), ...Object.values(DETAIL)].filter((x) => x !== DETAIL.nutrition))
 
 export function buildVisits(events: RawEvent[], eng: Engine, person: string, showAll = false): Visit[] {
     const by = new Map<string, Visit>()
@@ -64,13 +69,18 @@ export function buildVisits(events: RawEvent[], eng: Engine, person: string, sho
     for (const issue of eng.sameDay) if (issue.p === person) {
         for (const k of issue.visitKeys) issueDays.set(k, [...(issueDays.get(k) || []), issue.d])
     }
+    const unparentedLabs = new Set(events.filter(e => e.programStage === STAGES.lab &&
+        !e.dataValues?.some(d => d.dataElement === DE.parent && d.value?.trim())).map(e => e.event))
     for (const e of events) {
         const dv: Record<string, string | undefined> = {}
         for (const x of e.dataValues || []) dv[x.dataElement] = x.value
-        const k = e.programStage === STAGES.visit ? e.event : visitKey(dv[DE.parent], e.event)
+        const parent = dv[DE.parent]?.trim()
+        const k = e.programStage === STAGES.visit ? e.event :
+            parent && unparentedLabs.has(parent) ? visitKey(null, parent) : visitKey(parent, e.event)
         const d = (e.occurredAt || '').slice(0, 10)
         let v = by.get(k)
-        if (!v) by.set(k, (v = { key: k, d, ou: e.orgUnit, tests: [], other: [], meds: [], malariaDx: [], dx: [], symptoms: [], flags: [], gap: null, sameDays: issueDays.get(k) || [], assessed: false }))
+        if (!v) by.set(k, (v = { key: k, d, ou: e.orgUnit, tests: [], other: [], meds: [], malariaDx: [], dx: [], symptoms: [], flags: [], gap: null, sameDays: issueDays.get(k) || [], assessed: false, extra: [] }))
+        for (const x of e.dataValues || []) if (!SHOWN.has(x.dataElement) && x.value != null && String(x.value).trim()) v.extra.push({ de: x.dataElement, value: String(x.value).trim() })
         if (d && d < v.d) v.d = d
         if (e.programStage === STAGES.visit) {
             v.ou = e.orgUnit
@@ -78,7 +88,10 @@ export function buildVisits(events: RawEvent[], eng: Engine, person: string, sho
             v.malariaDx = v.dx.filter((s) => MALARIA_DIAGNOSES.includes(s))
             v.symptoms = list(dv[DETAIL.symptoms])
             const age = Number(dv[DETAIL.age])
-            if (dv[DETAIL.age] && Number.isFinite(age) && age >= 0) v.age = Math.floor(age)
+            if (dv[DETAIL.age]?.trim() && Number.isFinite(age) && age >= 0) {
+                v.age = Math.floor(age)
+                v.ageRecorded = dv[DETAIL.age]
+            }
             v.weight = dv[DETAIL.weight] || undefined
             v.temp = dv[DETAIL.temperature] || undefined
             v.outcome = dv[DETAIL.outcome] || undefined
@@ -112,7 +125,8 @@ export function buildVisits(events: RawEvent[], eng: Engine, person: string, sho
         v.gap = gaps.get(encounter.key) ?? null
         v.assessed = true
     }
-    return [...by.values()].filter((v) => v.tests.length || v.other.length || v.meds.length || v.dx.length).sort((a, b) => a.d.localeCompare(b.d))
+    return [...by.values()].filter((v) => v.tests.length || v.other.length || v.meds.length || v.dx.length || v.admission ||
+        v.ageRecorded || v.weight || v.temp || v.symptoms.length || v.flags.length || v.outcome).sort((a, b) => a.d.localeCompare(b.d))
 }
 
 /** AL 20/120 mg tablets for a full course by weight (WHO weight bands: 6, 12, 18 or 24 tablets). */
@@ -130,7 +144,12 @@ export function dhaDailyMg(weightKg: number): number | null {
  * Full course for AL or DHA-PPQ tablets, in mg of the artemisinin part (artemether or dihydroartemisinin), compared
  * with what was given. Null for other medicines, syrups and suspensions, or when weight or quantity is missing.
  */
-export function courseCheck(name: string, qty: number, weightKg: number): { want: number; given: number; part: string } | null {
+export function courseCheck(name: string, quantity: number | string, weightKg: number, quantityUnit?: 'tablet'): { want: number; given: number; part: string } | null {
+    // A tablet formulation alone does not identify the dispensing unit. Extremely large weight
+    // entries require unit verification before an automated comparison.
+    const labelled = typeof quantity === 'string' && quantity.trim().match(/^(\d+(?:\.\d+)?)\s+tablets?$/i)
+    if ((!labelled && quantityUnit !== 'tablet') || weightKg >= 300) return null
+    const qty = Number(labelled ? labelled[1] : quantity)
     const n = name.toLowerCase()
     const mg = Number((name.match(/(\d+(?:\.\d+)?)\s*(?:mg)?\s*\//) || [])[1])
     if (!/tablet/.test(n) || !mg || !Number.isFinite(qty) || qty <= 0) return null
@@ -143,6 +162,24 @@ export function courseCheck(name: string, qty: number, weightKg: number): { want
         return daily == null ? null : { want: daily * 3, given: qty * mg, part: 'dihydroartemisinin' }
     }
     return null
+}
+
+/**
+ * Quantities are in tablets when the record agrees with itself: dose × times a day × days = quantity prescribed.
+ * Verified on live Pader records (4 Dec 2026): 99.6% of 8,000 antimalarial records since October agree, and AL 20/120
+ * prescriptions cluster on 6, 12, 18 and 24. A record that does not agree is never assessed.
+ */
+export function tabletUnit(m: Pick<VisitMed, 'dose' | 'freq' | 'days' | 'qtyRx'>): 'tablet' | undefined {
+    const [d, f, n, rx] = [m.dose, m.freq, m.days, m.qtyRx].map((x) => (x == null || x === '' ? NaN : Number(x)))
+    return [d, f, n, rx].every((x) => Number.isFinite(x) && x > 0) && Math.abs(d * f * n - rx) < 1e-6 ? 'tablet' : undefined
+}
+
+/** Names of the program's data elements, for "All other recorded details" (read once from the program metadata). */
+const elementNames = new Map<string, string>()
+async function loadElementNames(engine: { query: (q: any, o?: any) => Promise<any> }, signal?: AbortSignal): Promise<number> {
+    const r = await engine.query({ p: { resource: `programs/${PROGRAM}`, params: { fields: 'programStages[programStageDataElements[dataElement[id,displayName]]]' } } }, { signal })
+    for (const st of r?.p?.programStages || []) for (const x of st.programStageDataElements || []) if (x?.dataElement?.id) elementNames.set(x.dataElement.id, x.dataElement.displayName)
+    return elementNames.size
 }
 
 export function journeyPeople(allPairs: Engine['repeats'], filter: TestFilter) {
@@ -249,6 +286,12 @@ function Timeline({ person, identified }: { person: string; identified: boolean 
         return () => ac.abort()
     }, [person, engine, identified, ds.today])
     const visits = useMemo(() => events ? buildVisits(events, eng, person, identified) : [], [events, eng, person, identified])
+    useEffect(() => {
+        if (!identified || elementNames.size) return
+        const ac = new AbortController()
+        loadElementNames(engine as any, ac.signal).then((n) => n && !ac.signal.aborted && setPeopleVersion((v) => v + 1)).catch(() => {})
+        return () => ac.abort()
+    }, [identified, engine])
     const who = identified ? personOf(person) : undefined
     const firstOu = visits[0]?.ou || ''
     return (
@@ -280,7 +323,7 @@ function Timeline({ person, identified }: { person: string; identified: boolean 
                                 </div>
                                 {(v.age != null || v.weight || v.temp) && (
                                     <div className="t-meta">
-                                        {[v.age != null && `Age ${v.age}`, v.weight && `${v.weight} kg`, v.temp && `${v.temp} °C`].filter(Boolean).join(' · ')}
+                                        {[v.ageRecorded && `Age entry ${v.ageRecorded}`, v.weight && `${v.weight} kg`, v.temp && `${v.temp} °C`].filter(Boolean).join(' · ')}
                                     </div>
                                 )}
                                 {v.symptoms.length > 0 && <div className="t-other">Signs and symptoms: {v.symptoms.join(', ')}</div>}
@@ -320,6 +363,19 @@ function Timeline({ person, identified }: { person: string; identified: boolean 
                                     </div>
                                 )}
                                 {v.outcome && v.outcome !== 'Managed' && <div className="t-meta">Outcome: {v.outcome}</div>}
+                                {identified && v.extra.length > 0 && (
+                                    <details className="t-extra">
+                                        <summary>All other recorded details ({v.extra.length})</summary>
+                                        <dl className="dd-attrs">
+                                            {v.extra.map((x, i) => (
+                                                <div key={i}>
+                                                    <dt>{elementNames.get(x.de) || x.de}</dt>
+                                                    <dd>{x.value}</dd>
+                                                </div>
+                                            ))}
+                                        </dl>
+                                    </details>
+                                )}
                                 {v.gap !== null && <div className="t-flag">⚠ Positive again after {v.gap} days</div>}
                                 {v.sameDays.map(d => <div key={d} className="t-flag dq">Separate visits on {dayLabel(d)} · possible double entry</div>)}
                                 {pos && !v.assessed && <div className="muted">Repeat status unavailable in the loaded records.</div>}
@@ -328,7 +384,7 @@ function Timeline({ person, identified }: { person: string; identified: boolean 
                     )
                 })}
             </ol>
-            <p className="note">Highlighted medicines are antimalarials; point at a medicine to see its dose. A recorded medicine shows what was entered, not that it was taken.{identified ? '' : ' Results of HIV, syphilis and hepatitis tests are not shown.'}</p>
+            <p className="note">Highlighted medicines are antimalarials; point at a medicine to see its dose. A recorded medicine shows what was entered, not that it was taken.{identified ? '' : ' Results from recognized sensitive test categories are withheld.'}</p>
         </Panel>
     )
 }
@@ -343,7 +399,7 @@ function DeepDive({ person, visits, identified }: { person: string; visits: Visi
     const pairs = eng.repeats.filter((r) => r.p === person)
     const visitOf = (key: string) => visits.find((v) => person + '|' + v.key === key)
     const last = [...visits].reverse()
-    const age = last.find((v) => v.age != null)?.age
+    const age = last.find((v) => v.ageRecorded)?.ageRecorded
     const weight = last.find((v) => v.weight)?.weight
     const month = (d: string) => ({ id: d.slice(0, 7), label: d.slice(0, 7), months: [d.slice(0, 4) + d.slice(5, 7)] })
     const places = [...new Map(pairs.flatMap((r) => [r.first, r.second]).map((e) => [e.ou + '|' + e.d.slice(0, 7), e])).values()]
@@ -357,8 +413,8 @@ function DeepDive({ person, visits, identified }: { person: string; visits: Visi
                         <EvidenceTag tier={evidence(r)} /> {dayLabel(r.first.d)} → {dayLabel(r.second.d)}, {r.gap} days apart
                         <div className="t-meta">
                             {methods(r.first.methods)} → {methods(r.second.methods)}
-                            {repeatSpecies(r) ? ` · ${speciesLabel(repeatSpecies(r))}` : ''}
-                            {slideAtRepeat(r) && !r.second.methods.includes('bs') ? ' · slide negative at the repeat' : ''}
+                            {repeatSpecies(r) ? ` · ${speciesLabel(repeatSpecies(r))} (${r.second.species ? 'return visit' : 'earlier visit'})` : ''}
+                            {repeatSlideNote(r) && ` · ${repeatSlideNote(r)}`}
                         </div>
                     </div>
                 ))}
@@ -376,7 +432,7 @@ function DeepDive({ person, visits, identified }: { person: string; visits: Visi
                                 <span className="bad">no antimalarial recorded</span>
                             ) : (
                                 am.map((m, i) => {
-                                    const c = v?.weight && m.qty ? courseCheck(m.name, Number(m.qty), w) : null
+                                    const c = am.length === 1 && v?.weight && m.qty ? courseCheck(m.name, m.qty, w, tabletUnit(m)) : null
                                     return (
                                         <div key={i}>
                                             {m.name}
@@ -384,6 +440,7 @@ function DeepDive({ person, visits, identified }: { person: string; visits: Visi
                                                 {dosing(m) || 'dose not recorded'}
                                                 {short(m) && <span className="bad"> · less given than prescribed</span>}
                                                 {m.reason && <> · {m.reason}</>}
+                                                {!c && m.qty && /tablet/i.test(m.name) && <div>Course comparison unavailable. It requires one dispensing record with a verified tablet quantity and weight.</div>}
                                                 {c && (
                                                     <div className={c.given < c.want ? 'bad' : ''}>
                                                         {v!.weight} kg: a full course is {c.want} mg {c.part}; {c.given} mg given
@@ -434,7 +491,7 @@ function DeepDive({ person, visits, identified }: { person: string; visits: Visi
                         ))}
                     </dl>
                 )}
-                <div>{age != null ? `Age ${age} at the last visit` : 'Age not recorded'}{weight ? ` · ${weight} kg` : ''}</div>
+                <div>{age != null ? `Age entry ${age}` : 'Age not recorded'}{weight ? ` · ${weight} kg` : ''}</div>
                 <div className="t-meta">
                     {visits.length} {visits.length === 1 ? 'visit' : 'visits'} recorded · {new Set(visits.map((v) => v.ou)).size} {new Set(visits.map((v) => v.ou)).size === 1 ? 'facility' : 'facilities'}
                     {visits.some((v) => v.admission) ? ' · admitted at least once' : ''}

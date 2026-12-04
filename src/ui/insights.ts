@@ -59,6 +59,7 @@ export interface RepeatAlert {
     /** where the second positives happened, one level below the selected place */
     places: { id: string; name: string; n: number }[]
     coverage: 'all' | 'some' | 'none'
+    observed: boolean
     loadedDistricts: number
     districts: number
 }
@@ -75,7 +76,7 @@ export function repeatAlert(eng: Engine, uid: string, per: Period): RepeatAlert 
         const s = home.get(r.second.ou) || r.second.ou
         by.set(s, (by.get(s) || new Set()).add(r.p))
     }
-    const scopeDistricts = new Set(eng.facilities(uid).map((f) => eng.districtOf(f)).filter((d): d is string => !!d))
+    const scopeDistricts = new Set(eng.facilities(uid).map((f) => eng.patientScopeOf(f)).filter((d): d is string => !!d))
     const tiers = pairs.map(evidence)
     return {
         people: new Set(pairs.map((r) => r.p)).size,
@@ -85,6 +86,7 @@ export function repeatAlert(eng: Engine, uid: string, per: Period): RepeatAlert 
         strongest: tiers.filter((t) => t === 1).length,
         places: [...by.entries()].map(([id, s]) => ({ id, name: eng.ds.units[id]?.name || id, n: s.size })).sort((a, b) => b.n - a.n || a.name.localeCompare(b.name)),
         coverage: eng.patientCoverage(uid),
+        observed: eng.observedPatientActivity(uid, per),
         loadedDistricts: [...scopeDistricts].filter((d) => eng.ds.patientDistricts.includes(d)).length,
         districts: scopeDistricts.size,
     }
@@ -118,7 +120,7 @@ export function findings(eng: Engine, uid: string, per: Period, M: string[]): st
             const taken = pairs.filter(slideAtRepeat).length
             out.push(
                 `${fint(slide)} of ${fint(pairs.length)} repeats were confirmed by a positive slide (B/s) at the return visit` +
-                    (slide ? `, ${fint(falc)} of them P. falciparum or species not recorded` : '') +
+                    (slide ? `, ${fint(falc)} of them P. falciparum, mixed or species not recorded` : '') +
                     `; a slide was taken at ${fint(taken)} return visits (${fmt(pct(taken, pairs.length))}%).`
             )
         }
@@ -126,7 +128,7 @@ export function findings(eng: Engine, uid: string, per: Period, M: string[]): st
         const said = drugs?.rows.filter((r) => (r.id === 'al' || r.id === 'dha') && r.visits > 0) || []
         if (said.length)
             out.push(
-                `Of positive visits whose 28-day follow-up has ended, ${said
+                `Counting by the place and month of the earlier positive visit, among visits with 28 days of follow-up, ${said
                     .map((r) => `${fint(r.repeats)} of ${fint(r.visits)} given ${r.id === 'al' ? 'AL' : 'DHA-PPQ'} (${fmt(r.pct)}%)`)
                     .join(' and ')} were followed by another positive within ${REPEAT.min}–${REPEAT.max} days.`
             )
@@ -152,10 +154,10 @@ export const TEST_FILTERS: { id: TestFilter; label: string }[] = [
     { id: 'rdt', label: 'RDT only' },
 ]
 type PairLike = Pick<RepeatPair, 'first' | 'second'>
-export const usesBs = (r: PairLike) => r.first.methods.includes('bs') || r.second.methods.includes('bs')
+export const usesBs = (r: PairLike) => r.first.methods.includes('bs') || slidePositiveAtRepeat(r)
 export function matchesTest(r: PairLike, f: TestFilter): boolean {
     if (f === 'bs') return usesBs(r)
-    if (f === 'bsRepeat') return r.second.methods.includes('bs')
+    if (f === 'bsRepeat') return slidePositiveAtRepeat(r)
     if (f === 'rdt') return [...r.first.allMethods, ...r.second.allMethods].every((m) => m === 'rdt')
     return true
 }

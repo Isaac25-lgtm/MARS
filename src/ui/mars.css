@@ -95,3 +95,5 @@ details summary{cursor:pointer;margin:8px 0;font-size:13px;color:#1f5c82}
 .dd-attrs div{display:grid;grid-template-columns:minmax(90px,42%) 1fr;gap:8px;font-size:12.5px;border-bottom:1px dotted #e3e9f0;padding:1px 0}
 .dd-attrs dt{color:var(--ink2)}
 .dd-attrs dd{margin:0;font-weight:600;color:#0b2545;overflow-wrap:anywhere}
+.t-extra{margin-top:4px}
+.t-extra summary{margin:2px 0;font-size:12px}

@@ -105,6 +105,7 @@ export interface Encounter {
     methods: ('rdt' | 'bs' | 'pcr')[]
     /** Every malaria test method on this visit, including non-positive tests. */
     allMethods: Test['m'][]
+    negativeSlide: boolean
     species?: string
     antimalarial: boolean
     al: boolean

@@ -73,7 +73,7 @@ export const EVIDENCE: Record<Evidence, { short: string; label: string }> = {
     2: { short: 'Strong', label: 'Slide-confirmed after an ACT (species not recorded or mixed)' },
     3: { short: 'Slide, no ACT', label: 'Slide-confirmed, but no ACT recorded at the earlier visit' },
     4: { short: 'Other species', label: 'Not P. falciparum: more likely a relapse or long-lasting infection than treatment failure' },
-    5: { short: 'Not slide-confirmed', label: 'Not confirmed by slide: an RDT can stay positive after cure' },
+    5: { short: 'Not slide-confirmed', label: 'No positive microscopy result at the return visit (including RDT or PCR positives)' },
 }
 /** The species recorded for a repeat: at the repeat visit, otherwise at the earlier one. */
 export const repeatSpecies = (r: Pick<RepeatPair, 'first' | 'second'>): string | undefined => r.second.species || r.first.species
@@ -81,7 +81,7 @@ export const isOtherSpecies = (sp: string | undefined): boolean => !!sp && !/fal
 export function evidence(r: Pick<RepeatPair, 'first' | 'second'>): Evidence {
     const sp = repeatSpecies(r)
     if (isOtherSpecies(sp)) return 4
-    if (!r.second.methods.includes('bs')) return 5
+    if (!slidePositiveAtRepeat(r)) return 5
     if (!hadACT(r.first)) return 3
     return sp && /falciparum/i.test(sp) && !/mixed/i.test(sp) ? 1 : 2
 }
@@ -89,6 +89,11 @@ export function evidence(r: Pick<RepeatPair, 'first' | 'second'>): Evidence {
 export const slidePositiveAtRepeat = (r: Pick<RepeatPair, 'second'>): boolean => r.second.methods.includes('bs')
 /** A slide was taken at the repeat visit (positive or not). */
 export const slideAtRepeat = (r: Pick<RepeatPair, 'second'>): boolean => r.second.allMethods.includes('bs')
+
+export function repeatSlideNote(r: Pick<RepeatPair, 'second'>): string {
+    if (!slideAtRepeat(r) || slidePositiveAtRepeat(r)) return ''
+    return r.second.negativeSlide ? 'slide negative' : 'slide taken without a recorded positive result'
+}
 
 export interface DrugOutcome {
     id: DrugGroup
@@ -101,13 +106,13 @@ export interface DrugOutcome {
 }
 
 // The earliest positive test determines the encounter's date and facility everywhere.
-function positiveEncounter(key: string, positives: Test[], allMethods: Set<Test['m']>, medicines: Med[]): Encounter {
+function positiveEncounter(key: string, positives: Test[], allMethods: Set<Test['m']>, negativeSlide: boolean, medicines: Med[]): Encounter {
     positives.sort((a, b) => a.d.localeCompare(b.d))
     const first = positives[0]
     return {
         key, p: first.p, ou: first.ou, d: first.d, v: first.v,
         methods: [...new Set(positives.map((t) => t.m))],
-        allMethods: [...allMethods],
+        allMethods: [...allMethods], negativeSlide,
         species: positives.find((t) => t.sp)?.sp,
         antimalarial: medicines.length > 0,
         al: medicines.some((m) => isAL(m.code)),
@@ -214,6 +219,7 @@ export class Engine {
             if (m.v) this.medsByVisit.set(m.v, [...(this.medsByVisit.get(m.v) || []), m])
         })
         const byEnc = new Map<string, Test[]>()
+        const negativeSlides = new Set<string>()
         const methodsByVisit = new Map<string, Set<Test['m']>>()
         const byPersonDay = new Map<string, Set<string>>()
         const dayFacs = new Map<string, Set<string>>()
@@ -247,6 +253,7 @@ export class Engine {
             if (places) places.push({ ou: t.ou, m: mo })
             else this.personFacs.set(t.p, [{ ou: t.ou, m: mo }])
             const k = t.p + '|' + visit
+            if (t.m === 'bs' && t.r === 'neg') negativeSlides.add(k)
             const methods = methodsByVisit.get(k) || new Set<Test['m']>()
             methodsByVisit.set(k, methods.add(t.m))
             if (t.r !== 'pos') continue
@@ -268,7 +275,7 @@ export class Engine {
         }
         for (const [k, ts] of byEnc) {
             const parent = ts[0].v
-            const encounter = positiveEncounter(k, ts, methodsByVisit.get(k)!, parent ? this.medsByVisit.get(parent) || [] : [])
+            const encounter = positiveEncounter(k, ts, methodsByVisit.get(k)!, negativeSlides.has(k), parent ? this.medsByVisit.get(parent) || [] : [])
             this.encountersByMonth.add(encounter.ou, monthOf(encounter.d), this.encounters.length)
             this.encounters.push(encounter)
         }
@@ -358,10 +365,16 @@ export class Engine {
         }
         return n
     }
+    observedPatientActivity(uid: string, per: Period): boolean {
+        return this.facilities(uid).some(f => this.hasPatientData(f) &&
+            per.months.some(m => this.tally.get(f)?.has(m) || this.ds.counts.visits[f]?.[m]))
+    }
+    repeatPeople(uid: string, per: Period): number | null {
+        if (this.patientCoverage(uid) !== 'all' || !this.observedPatientActivity(uid, per)) return null
+        return new Set(this.repeatsIn(uid, per).map(r => r.p)).size
+    }
     patients(uid: string, per: Period): PatientSummary | null {
-        if (this.patientCoverage(uid) !== 'all') return null
-        const observed = this.facilities(uid).some((f) => per.months.some((m) => this.tally.get(f)?.has(m) || this.ds.counts.visits[f]?.[m]))
-        if (!observed) return null
+        if (this.patientCoverage(uid) !== 'all' || !this.observedPatientActivity(uid, per)) return null
         const enc = this.encountersIn(uid, per)
         const people = new Set(enc.map((e) => e.p))
         const rep = this.repeatsIn(uid, per)

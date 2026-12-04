@@ -9,10 +9,10 @@ import { useStore } from '../store'
 
 /** Front-page alert: patients positive again and where they are. The dot pulses while there are any. */
 function RepeatAlertPanel() {
-    const { eng, st, CUR, select, go, mode } = useStore()
+    const { eng, st, CUR, select, go } = useStore()
     const a = repeatAlert(eng, st.unit, CUR)
     const live = a.people > 0
-    const partial = mode === 'wide' && a.coverage !== 'all'
+    const partial = a.coverage === 'some'
     return (
         <div className={`alert-panel${live ? ' live' : ''}`} role="status" aria-live="polite">
             <div className="al-head">
@@ -22,6 +22,8 @@ function RepeatAlertPanel() {
             </div>
             {a.coverage === 'none' ? (
                 <p className="muted">Choose a district to load its patient records. Repeat positives are found from patient records.</p>
+            ) : !a.observed ? (
+                <p className="muted">No activity is available for this period in the loaded patient records.</p>
             ) : (
                 <>
                     <div className="al-big">
@@ -34,7 +36,7 @@ function RepeatAlertPanel() {
                     {live && (
                         <div className="al-ev">
                             <span className={`ev ${a.slideConfirmed ? 'ev2' : 'ev5'}`}>{fint(a.slideConfirmed)} confirmed by a positive slide (B/s)</span>
-                            <span className={`ev ${a.strongest ? 'ev1' : 'ev5'}`}>{fint(a.strongest)} slide-confirmed P. falciparum after an ACT</span>
+                            <span className={`ev ${a.strongest ? 'ev1' : 'ev5'}`}>{fint(a.strongest)} positive slide after an ACT, P. falciparum recorded at the return or earlier visit</span>
                         </div>
                     )}
                     {live && (
@@ -52,7 +54,7 @@ function RepeatAlertPanel() {
                     )}
                     {partial && (
                         <p className="note">
-                            From patient records loaded for {fint(a.loadedDistricts)} of {fint(a.districts)} districts. Choose a district to add it.
+                            From patient records loaded for {fint(a.loadedDistricts)} of {fint(a.districts)} reporting areas. Choose a district to add it.
                         </p>
                     )}
                     <button type="button" className="more-btn" onClick={() => go('repeats')}>

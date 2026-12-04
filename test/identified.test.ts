@@ -5,7 +5,7 @@ import { loadPeople, PERSON_FIELDS, personDetail, personLabel, toPerson } from '
 import { anonId } from '../src/data/transform'
 import { Engine } from '../src/engine/engine'
 import { buildReport } from '../src/export/model'
-import { buildVisits } from '../src/ui/pages/Journeys'
+import { buildVisits, courseCheck, tabletUnit } from '../src/ui/pages/Journeys'
 import { makeDataset, per, test, UNITS } from './helpers'
 
 vi.mock('@dhis2/app-runtime', () => ({ useDataEngine: () => ({}) }))
@@ -97,4 +97,14 @@ it('exports name patients only when given a label', () => {
     expect(rows(named).title).not.toContain('anonymous')
     expect(rows(named).rows[0][1].v).toBe('Akello Grace')
     expect([anon.identified, named.identified]).toEqual([false, true])
+})
+
+it('treats a quantity as tablets only when the record agrees with itself (live check, 4 Dec 2026)', () => {
+    expect(tabletUnit({ dose: '1', freq: '1', days: '3', qtyRx: '3' })).toBe('tablet')
+    expect(tabletUnit({ dose: '0.5', freq: '1', days: '3', qtyRx: '1.5' })).toBe('tablet')
+    expect(tabletUnit({ dose: '4', freq: '2', days: '3', qtyRx: '144' })).toBeUndefined()
+    expect(tabletUnit({ dose: '1', freq: '1', days: undefined, qtyRx: '3' })).toBeUndefined()
+    const dha = 'Dihydroartemisinin/Piperaquine 20/160mg Tablet'
+    expect(courseCheck(dha, '3', 13, tabletUnit({ dose: '1', freq: '1', days: '3', qtyRx: '3' }))).toEqual({ want: 120, given: 60, part: 'dihydroartemisinin' })
+    expect(courseCheck(dha, '3', 13, tabletUnit({ dose: '1', freq: '1', days: '3', qtyRx: '9' }))).toBeNull()
 })
