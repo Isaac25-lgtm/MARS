@@ -298,7 +298,7 @@ RULES
 - Be careful with causes: use "may reflect", "is consistent with". Repeat positives can be new infections, missed doses or an RDT that stays positive after cure. Data entry problems (see data audit statements) can explain unusual figures.
 - If the statements do not answer the question, say so in one sentence and suggest which dashboard page to open. Do not guess.
 - Clinical treatment advice is out of scope: refer to the Uganda Clinical Guidelines.
-- Formal, clear UK English. 2 to 6 lines. No mention of AI, models or "the statements provided".
+- Formal, clear UK English. 2 to 6 short lines, each one or two sentences. Keep the whole answer brief. No mention of AI, models or "the statements provided".
 
 OUTPUT
 Return ONLY json: {"answer":["line", "[[fact:2]]", "line"], "page": one of "overview","testing","repeats","journeys","treatment","map","dq","audit","report" or null}`
@@ -336,7 +336,8 @@ async function handleAI(request, env, path) {
     const facts = (Array.isArray(body.facts) ? body.facts : []).slice(0, 40).map((f) => String(f).slice(0, 600)).map((f) => (caseLike(f) ? '(not available)' : redact(f)))
     const msg = `Place: ${redact(String(body.place || '').slice(0, 120))}\nPeriod: ${redact(String(body.period || '').slice(0, 120))}\nVerified dashboard statements:\n${facts.map((f, i) => `[[fact:${i + 1}]] ${f}`).join('\n')}\n\nQuestion: ${question}`
     try {
-        const out = await deepseek(env, [{ role: 'system', content: ASK_SYSTEM }, { role: 'user', content: msg }], 700)
+        // newer DeepSeek models spend part of the budget before answering: 700 tokens cut answers off (live, 4 Dec 2026)
+        const out = await deepseek(env, [{ role: 'system', content: ASK_SYSTEM }, { role: 'user', content: msg }], 2500)
         const answer = (Array.isArray(out.answer) ? out.answer : []).map((x) => String(x).slice(0, 600)).slice(0, 8)
         return ok({ answer, page: typeof out.page === 'string' ? out.page : null })
     } catch (e) {
