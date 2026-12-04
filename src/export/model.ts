@@ -1,6 +1,6 @@
 // One report model for the selected place and period, computed from the same engine results as the screens. Word,
 // PowerPoint and Excel are generated from this model only, so the numbers in every file equal the numbers on screen.
-// Exports are aggregate by default: patients appear only as anonymous IDs, never names.
+// Exports are aggregate by default: patients appear as anonymous IDs, or by name when identified display is on.
 import { anonId } from '../data/transform'
 import { evidence, EVIDENCE, REPEAT, repeatSpecies, slideAtRepeat, type Engine } from '../engine/engine'
 import { dayLabel, mlab, reportingTime } from '../engine/periods'
@@ -40,6 +40,8 @@ export interface IndicatorRow {
     band: string
 }
 export interface SectionModel {
+    /** patients named (identified display) rather than anonymous IDs */
+    identified?: boolean
     page: string
     title: string
     unit: string
@@ -67,7 +69,8 @@ export const NOTES = [
     'Stock: HMIS 105 monthly reports. Facilities that did not report are "not reported", never "in stock". Impossible values (more stock-out days than the month has) are excluded and listed.',
 ]
 
-export function buildReport(eng: Engine, unit: string, per: Period, M: string[], user: string): SectionModel {
+/** `label` names patients in the repeat table; anonymous IDs unless identified display is on. */
+export function buildReport(eng: Engine, unit: string, per: Period, M: string[], user: string, label: (p: string) => string = anonId): SectionModel {
     const ds = eng.ds
     const name = ds.units[unit]?.name || unit
     const t = eng.testing(unit, per)
@@ -81,6 +84,7 @@ export function buildReport(eng: Engine, unit: string, per: Period, M: string[],
         comparison: null,
         generatedBy: user,
         generatedAt: reportingTime(new Date()),
+        identified: label !== anonId,
         kpis: [
             { label: 'Malaria tests', value: fint(t.tests), band: 'N', sub: `${fmt(t.rdtShare)}% RDT` },
             { label: 'Positive tests', value: fint(t.pos), band: 'N', sub: `${fmt(t.positivity)}% positivity` },
@@ -119,9 +123,9 @@ export function buildReport(eng: Engine, unit: string, per: Period, M: string[],
             .map((r) => ({ ...r, ev: evidence(r) }))
             .sort((a, b) => a.ev - b.ev || b.second.d.localeCompare(a.second.d))
         m.tables.push({
-            title: `Patients positive again within ${REPEAT.min}–${REPEAT.max} days (anonymous IDs), strongest evidence first`,
+            title: `Patients positive again within ${REPEAT.min}–${REPEAT.max} days${label === anonId ? ' (anonymous IDs)' : ''}, strongest evidence first`,
             head: ['Evidence', 'Patient', 'Health facility', 'First positive', 'Positive again', 'Days apart', 'Test at first positive', 'Test at repeat', 'Species', 'Microscopy (B/s) client', 'Antimalarial at first visit'],
-            rows: pairs.map((r) => [{ v: `${r.ev} · ${EVIDENCE[r.ev].short}` }, { v: anonId(r.p) }, { v: ds.units[r.second.ou]?.name || '' }, { v: dayLabel(r.first.d) }, { v: dayLabel(r.second.d) }, { v: r.gap }, { v: testNames(r.first.methods) }, { v: testNames(r.second.methods) + (slideAtRepeat(r) && !r.second.methods.includes('bs') ? ' (slide negative)' : '') }, { v: repeatSpecies(r) || 'not recorded' }, { v: usesBs(r) ? 'Yes' : 'No' }, { v: r.first.antimalarial ? r.first.meds.join(', ') : 'not recorded' }]),
+            rows: pairs.map((r) => [{ v: `${r.ev} · ${EVIDENCE[r.ev].short}` }, { v: label(r.p) }, { v: ds.units[r.second.ou]?.name || '' }, { v: dayLabel(r.first.d) }, { v: dayLabel(r.second.d) }, { v: r.gap }, { v: testNames(r.first.methods) }, { v: testNames(r.second.methods) + (slideAtRepeat(r) && !r.second.methods.includes('bs') ? ' (slide negative)' : '') }, { v: repeatSpecies(r) || 'not recorded' }, { v: usesBs(r) ? 'Yes' : 'No' }, { v: r.first.antimalarial ? r.first.meds.join(', ') : 'not recorded' }]),
             note: `${CAUTION} Evidence levels 1–5 are explained in the notes.`,
         })
         const drugs = eng.drugOutcomes(unit, per)

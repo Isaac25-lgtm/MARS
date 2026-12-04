@@ -4,6 +4,7 @@ import React, { useMemo, useState, type ReactNode } from 'react'
 import { wipeCache } from '../data/cache'
 import { fint } from './format'
 import { NAV } from './icons'
+import { useIdentified } from './people'
 import { useStore, type Page } from './store'
 export { Card, nodeToPngBlob, Panel, PngButton } from './panels'
 
@@ -296,12 +297,13 @@ export function SourceNote({ source }: { source: string }) {
 }
 
 export function Footer() {
+    const identified = useIdentified()
     return (
         <footer>
             <span>
                 <b>Ministry of Health — Uganda</b> · MARS: Malaria Antimalarial Resistance Surveillance · proof of concept
             </span>
-            <span>Source: eRegisters (DHIS2), read-only · patients shown with anonymous IDs</span>
+            <span>Source: eRegisters (DHIS2), read-only · {identified ? 'patients shown by name: confidential' : 'patients shown with anonymous IDs'}</span>
         </footer>
     )
 }

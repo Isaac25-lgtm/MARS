@@ -1,6 +1,6 @@
 // Data quality: facilities using eRegisters, missing results, same-day repeat visits, people seen at more than one
 // facility, impossible stock values. Each issue is attributed to the facility that can fix it.
-import { anonId } from '../../data/transform'
+import { PersonCell, usePeople } from '../people'
 import { dayLabel, mshort } from '../../engine/periods'
 import { DataTable } from '../charts'
 import { Kpi, PageHead } from '../common'
@@ -17,6 +17,7 @@ export function DataQuality() {
     const t = eng.testing(u, CUR)
     const p = eng.patients(u, CUR)
     const same = p ? eng.sameDayIn(u, CUR) : []
+    const on = usePeople(same.slice(0, 200).map((x) => x.p))
     const lastFull = M.length > 1 ? M[M.length - 2] : M[0]
     const visitSource = ds.countsAsOf ? `visit analytics as of ${ds.countsAsOf}` : 'visit analytics can lag by days'
     const active = lastFull ? eng.activeFacilities(u, lastFull) : 0
@@ -94,7 +95,7 @@ export function DataQuality() {
                                 <DataTable
                                     head={['Patient', 'Date', 'Visits that day', 'Facilities']}
                                     num={[2]}
-                                    rows={same.slice(0, 200).map((x) => [anonId(x.p), dayLabel(x.d), x.visits, x.facilities.map((f) => ds.units[f]?.name).join(', ')])}
+                                    rows={same.slice(0, 200).map((x) => [<PersonCell p={x.p} on={on} />, dayLabel(x.d), x.visits, x.facilities.map((f) => ds.units[f]?.name).join(', ')])}
                                 />
                             </details>
                         </>

@@ -105,13 +105,15 @@ export const DETAIL = {
 /** Laboratory tests whose results are not shown in the deep dive (unrelated to malaria and sensitive). */
 export const HIDDEN_RESULTS = /hiv|syphilis|hepatitis|hbsag|vdrl|tpha|rpr/i
 
-/** Person attributes, requested ONLY when identified display is switched on (MoH hosting). */
+/** Person attributes, requested ONLY when identified display is switched on. Verified on live records, 4 Dec 2026. */
 export const PERSON_ATTRIBUTES = {
     firstName: 'KSq9EyZ8ZFi',
     surname: 'TWPNbc9O2nK',
     phone: 'hPGgzWsb14m',
     sex: 'bqliZKdUGMX',
     dob: 'Y3DE5CZWySr',
+    village: 'oTI0DLitzFY',
+    parish: 'W87HAtUHJjB',
 } as const
 
 /**

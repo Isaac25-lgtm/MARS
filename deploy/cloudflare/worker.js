@@ -7,7 +7,8 @@
 // Allowed:  GET/HEAD of the API paths MARS uses (reads, as the user); POST /api/auth/login (the user's own sign-in);
 //           GET /dhis-web-commons-security/logout.action (sign-out; redirected back to the app).
 // Patient details: person records (tracker/trackedEntities: names, phone numbers) are refused unless identified display
-//           is switched on for MoH hosting (MARS_IDENTIFIED=1). Events never carry names.
+//           is switched on (MARS_IDENTIFIED=1). Then one person, or up to 50 listed people with exact parameters
+//           (their attributes only), may be read. Events never carry names.
 // Blocked:  every other write (data values, events, enrollments, metadata, users, ...): 403.
 import { ANTIMALARIALS, DE, HMIS105, MALARIA_TESTS, PROGRAM, STAGES, STOCK } from '../../src/config/eregisters.ts'
 
@@ -25,6 +26,9 @@ const READ_ALLOWED = [
     /^\/dhis-web-commons-security\/logout\.action$/,
 ]
 const IDENTIFIED_READ = /^\/api\/(\d+\/)?tracker\/trackedEntities\/[A-Za-z0-9]{11}$/
+const PEOPLE = /^\/api\/(\d+\/)?tracker\/trackedEntities$/
+const PERSON_FIELDS = 'trackedEntity,attributes[attribute,displayName,value]'
+const PEOPLE_MAX = 50
 const WRITE_ALLOWED = [{ methods: ['POST'], re: /^\/api\/auth\/login$/ }]
 const json = (status, message) =>
     new Response(JSON.stringify({ httpStatus: status === 403 ? 'Forbidden' : 'Error', httpStatusCode: status, status: 'ERROR', message }), {
@@ -96,18 +100,29 @@ function eventsAllowed(params) {
             (stage === STAGES.medicine && filter === `${DE.medicine}:in:${Object.keys(ANTIMALARIALS).join(';')}`))
 }
 
+/** Names of listed patients (identified display only): exact UIDs, this program, attributes only, at most 50. */
+function peopleAllowed(params) {
+    const allowed = new Set(['trackedEntities', 'program', 'fields', 'pageSize'])
+    for (const key of params.keys()) if (!allowed.has(key) || params.getAll(key).length !== 1) return false
+    const ids = (params.get('trackedEntities') || '').split(',')
+    const size = params.get('pageSize')
+    return params.get('program') === PROGRAM && params.get('fields') === PERSON_FIELDS && ids.length >= 1 && ids.length <= PEOPLE_MAX &&
+        ids.every((x) => uid.test(x)) && new Set(ids).size === ids.length && (size == null || (/^\d+$/.test(size) && +size >= ids.length && +size <= PEOPLE_MAX))
+}
+
 async function proxy(request, env) {
     const url = new URL(request.url)
     const path = url.pathname
     const method = request.method.toUpperCase()
     const read = method === 'GET' || method === 'HEAD'
     if (/%2f|%5c|\.\.|\/\//i.test(url.pathname)) return json(403, 'Request blocked by the MARS gateway.')
-    const readOk = READ_ALLOWED.some((re) => re.test(path)) || (identified(env) && IDENTIFIED_READ.test(path))
+    const readOk = READ_ALLOWED.some((re) => re.test(path)) || (identified(env) && (IDENTIFIED_READ.test(path) || PEOPLE.test(path)))
     if (read ? !readOk : !WRITE_ALLOWED.some((w) => w.methods.includes(method) && w.re.test(path)))
         return json(403, 'MARS is read-only: the request was blocked by the gateway.')
     if ((HMIS_ANALYTICS.test(path) && !analyticsAllowed(url.searchParams, false)) ||
         (EVENT_ANALYTICS.test(path) && !analyticsAllowed(url.searchParams, true)) ||
-        (EVENTS.test(path) && !eventsAllowed(url.searchParams)))
+        (EVENTS.test(path) && !eventsAllowed(url.searchParams)) ||
+        (PEOPLE.test(path) && !peopleAllowed(url.searchParams)))
         return json(403, 'The query is outside MARS reporting access.')
 
     const headers = new Headers()

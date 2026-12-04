@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import { anonId } from '../../data/transform'
 import { DRUG_GROUPS, EVIDENCE, evidence, REPEAT, repeatSpecies, slideAtRepeat, slidePositiveAtRepeat, type DrugOutcome, type Evidence } from '../../engine/engine'
 import { dayLabel } from '../../engine/periods'
 import { CountBars, DataTable, LineChart } from '../charts'
@@ -7,6 +6,7 @@ import { Caution, Kpi, monthPers, PageHead, TestFilterSelect } from '../common'
 import { fint, fmt } from '../format'
 import { matchesTest, SUSPECTED_DEF, TEST_FILTERS, testFilterCounts } from '../insights'
 import { NeedsDistrict, Panel } from '../Layout'
+import { PersonCell, usePeople } from '../people'
 import { useStore } from '../store'
 
 const METHOD: Record<string, string> = { rdt: 'RDT', bs: 'Microscopy', pcr: 'PCR' }
@@ -29,6 +29,7 @@ export function Repeats() {
     const { eng, ds, st, CUR, M, select, openJourney } = useStore()
     const [showAll, setShowAll] = useState(false)
     const u = st.unit
+    const on = usePeople(eng.repeatsIn(u, CUR).map((r) => r.p))
     const p = eng.patients(u, CUR)
     if (!p)
         return (
@@ -162,7 +163,7 @@ export function Repeats() {
                             num={[5]}
                             rows={list.map((r) => [
                                 <EvidenceTag tier={r.ev} />,
-                                <b>{anonId(r.p)}</b>,
+                                <PersonCell p={r.p} on={on} />,
                                 ds.units[r.second.ou]?.name + (r.first.ou !== r.second.ou ? ` (first: ${ds.units[r.first.ou]?.name})` : ''),
                                 dayLabel(r.first.d),
                                 dayLabel(r.second.d),

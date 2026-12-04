@@ -1,10 +1,11 @@
 // Patient journeys: every visit, malaria test and medicine of a patient who tested positive again, in date order.
-// Anonymous IDs in the proof of concept; names appear only when identified display is switched on (MoH hosting) and
-// eRegisters allows the signed-in account to see them.
+// Anonymous IDs unless identified display is switched on and eRegisters allows the signed-in account to see people.
+// Identified: names and every person detail are shown, and nothing in the journey is hidden.
 import { useDataEngine } from '@dhis2/app-runtime'
 import { useEffect, useMemo, useState } from 'react'
-import { ANTIMALARIALS, classifyResult, DE, DETAIL, HIDDEN_RESULTS, MALARIA_DIAGNOSES, MALARIA_TESTS, MEDICINE_OPTION_SET, patientLink, PERSON_ATTRIBUTES, PROGRAM, STAGES } from '../../config/eregisters'
-import { canIdentify, loadJourney } from '../../data/loader'
+import { ANTIMALARIALS, classifyResult, DE, DETAIL, HIDDEN_RESULTS, MALARIA_DIAGNOSES, MALARIA_TESTS, MEDICINE_OPTION_SET, patientLink, STAGES } from '../../config/eregisters'
+import { loadJourney } from '../../data/loader'
+import { loadPeople, personDetail, personLabel, personOf } from '../../data/people'
 import { anonId, type RawEvent } from '../../data/transform'
 import { evidence, repeatSpecies, slideAtRepeat, visitKey, type Engine, type Evidence } from '../../engine/engine'
 import { dayLabel, mlab } from '../../engine/periods'
@@ -12,6 +13,7 @@ import { Caution, PageHead, TestFilterSelect } from '../common'
 import { fint, fmt } from '../format'
 import { matchesTest, SUSPECTED_DEF, testFilterCounts, type TestFilter } from '../insights'
 import { NeedsDistrict, Panel } from '../Layout'
+import { usePeople } from '../people'
 import { useStore } from '../store'
 import { EvidenceTag, methods, speciesLabel } from './Repeats'
 
@@ -54,7 +56,7 @@ export interface Visit {
     admission?: { ward?: string; admitted?: string; discharged?: string; status?: string; dx: string[]; transfusion?: string }
 }
 
-export function buildVisits(events: RawEvent[], eng: Engine, person: string): Visit[] {
+export function buildVisits(events: RawEvent[], eng: Engine, person: string, showAll = false): Visit[] {
     const by = new Map<string, Visit>()
     const encounters = new Map(eng.encounters.filter(e => e.p === person).map(e => [e.key, e]))
     const gaps = new Map(eng.repeats.filter(r => r.p === person).map(r => [r.second.key, r.gap]))
@@ -92,7 +94,7 @@ export function buildVisits(events: RawEvent[], eng: Engine, person: string): Vi
             if (m) {
                 const r = classifyResult(dv[DE.result])
                 v.tests.push({ m, r: r.r, sp: r.species, rejected: dv[DETAIL.specimenRejected] === 'Yes' || undefined })
-            } else if (type) v.other.push({ name: type, result: HIDDEN_RESULTS.test(type) ? null : dv[DE.result] || 'no result recorded' })
+            } else if (type) v.other.push({ name: type, result: !showAll && HIDDEN_RESULTS.test(type) ? null : dv[DE.result] || 'no result recorded' })
         } else if (e.programStage === STAGES.medicine) {
             const code = (dv[DE.medicine] || '').trim()
             if (code)
@@ -162,14 +164,22 @@ export function selectedPerson(selection: string | null, shown: { p: string }[])
 }
 
 export function Journeys() {
-    const { eng, ds, st, set, CUR, scope, config } = useStore()
+    const { eng, ds, st, set, CUR } = useStore()
     const u = st.unit
     const p = eng.patients(u, CUR)
     const allPairs = useMemo(() => eng.repeatsIn(u, CUR), [eng, u, CUR])
+    const on = usePeople(allPairs.map((r) => r.p))
     const filterCounts = testFilterCounts(allPairs)
     const people = useMemo(() => journeyPeople(allPairs, st.testFilter), [allPairs, st.testFilter])
     const [q, setQ] = useState('')
-    const shown = people.filter((x) => !q.trim() || anonId(x.p).toLowerCase().includes(q.trim().toLowerCase()) || (ds.units[x.ou]?.name || '').toLowerCase().includes(q.trim().toLowerCase()))
+    const qq = q.trim().toLowerCase()
+    const shown = people.filter(
+        (x) =>
+            !qq ||
+            anonId(x.p).toLowerCase().includes(qq) ||
+            (ds.units[x.ou]?.name || '').toLowerCase().includes(qq) ||
+            (on && [personOf(x.p)?.name, personOf(x.p)?.village].some((s) => s?.toLowerCase().includes(qq)))
+    )
     const sel = selectedPerson(st.journey, shown)
     if (!p)
         return (
@@ -185,13 +195,14 @@ export function Journeys() {
             </PageHead>
             <div className="journeys">
                 <Panel title="Patients" sub={`${fint(people.length)} in this place and period`} name="Patients" extra={allPairs.length > 0 ? <TestFilterSelect counts={filterCounts} /> : undefined}>
-                    <input className="j-search" placeholder="Search ID or facility…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search patients" />
+                    <input className="j-search" placeholder={on ? 'Search name, village, ID or facility…' : 'Search ID or facility…'} value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search patients" />
                     <ul className="j-list">
                         {shown.slice(0, 300).map((x) => (
                             <li key={x.p} className={x.p === sel ? 'on' : ''} onClick={() => set({ journey: x.p })}>
                                 <b>
-                                    {anonId(x.p)} <EvidenceTag tier={x.ev} />
+                                    {personLabel(x.p, on)} <EvidenceTag tier={x.ev} />
                                 </b>
+                                {on && personDetail(x.p) && <span>{personDetail(x.p)}</span>}
                                 <span>
                                     {ds.units[x.ou]?.name} · last positive {dayLabel(x.last)}
                                     {x.n > 1 ? ` · ${x.n} times` : ''}
@@ -201,7 +212,7 @@ export function Journeys() {
                         {!shown.length && <li className="muted">No patients.</li>}
                     </ul>
                 </Panel>
-                {sel ? <Timeline key={sel} person={sel} identified={canIdentify(scope, config.identified)} /> : <Panel title="Journey" name="Journey"><p className="muted">Choose a patient.</p></Panel>}
+                {sel ? <Timeline key={sel} person={sel} identified={on} /> : <Panel title="Journey" name="Journey"><p className="muted">Choose a patient.</p></Panel>}
             </div>
         </div>
     )
@@ -211,13 +222,12 @@ function Timeline({ person, identified }: { person: string; identified: boolean 
     const engine = useDataEngine()
     const { ds, eng } = useStore()
     const [events, setEvents] = useState<(RawEvent & { programStage?: string })[] | null>(null)
-    const [who, setWho] = useState<{ name: string; phone?: string } | null>(null)
+    const [, setPeopleVersion] = useState(0)
     const [err, setErr] = useState('')
     useEffect(() => {
         const ac = new AbortController()
         setEvents(null)
         setErr('')
-        setWho(null)
         loadJourney(engine as any, person, ac.signal)
             .then(async (evs) => {
                 const codes = [...new Set(evs.flatMap((e) => (e.dataValues || []).filter((x) => x.dataElement === DE.medicine).map((x) => String(x.value || '').trim())))].filter((c) => c && !medNames.has(c))
@@ -232,23 +242,19 @@ function Timeline({ person, identified }: { person: string; identified: boolean 
                 if (!ac.signal.aborted) setEvents(evs)
             })
             .catch((e) => !ac.signal.aborted && setErr(e?.message || 'The journey could not be loaded.'))
-        if (identified)
-            (engine as any)
-                .query({ t: { resource: `tracker/trackedEntities/${person}`, params: { program: PROGRAM, fields: 'attributes[attribute,value]' } } }, { signal: ac.signal })
-                .then((r: any) => {
-                    const a = Object.fromEntries((r.t.attributes || []).map((x: any) => [x.attribute, x.value]))
-                    const name = [a[PERSON_ATTRIBUTES.firstName], a[PERSON_ATTRIBUTES.surname]].filter(Boolean).join(' ')
-                    if (name && !ac.signal.aborted) setWho({ name, phone: a[PERSON_ATTRIBUTES.phone] })
-                })
+        if (identified && !personOf(person))
+            loadPeople(engine as any, [person], ds.today, ac.signal)
+                .then((n) => n && !ac.signal.aborted && setPeopleVersion((v) => v + 1))
                 .catch(() => {})
         return () => ac.abort()
-    }, [person, engine, identified])
-    const visits = useMemo(() => events ? buildVisits(events, eng, person) : [], [events, eng, person])
+    }, [person, engine, identified, ds.today])
+    const visits = useMemo(() => events ? buildVisits(events, eng, person, identified) : [], [events, eng, person, identified])
+    const who = identified ? personOf(person) : undefined
     const firstOu = visits[0]?.ou || ''
     return (
         <Panel
-            title={who ? `${who.name}${who.phone ? ` · ${who.phone}` : ''}` : anonId(person)}
-            sub={identified ? '' : 'anonymous ID'}
+            title={who?.name ? `${who.name}${who.phone ? ` · ${who.phone}` : ''}` : anonId(person)}
+            sub={who?.name ? anonId(person) : identified ? '' : 'anonymous ID'}
             name={`Journey ${anonId(person)}`}
             imageExport={false}
             extra={
@@ -260,7 +266,7 @@ function Timeline({ person, identified }: { person: string; identified: boolean 
             {err && <p className="muted">{err}</p>}
             {!events && !err && <p className="muted">Loading this patient's visits…</p>}
             {events && !visits.length && <p className="muted">No malaria tests or medicines recorded for this patient.</p>}
-            {events && visits.length > 0 && <DeepDive person={person} visits={visits} />}
+            {events && visits.length > 0 && <DeepDive person={person} visits={visits} identified={identified} />}
             <ol className="timeline">
                 {visits.map((v) => {
                     const pos = v.tests.some((t) => t.r === 'pos')
@@ -322,7 +328,7 @@ function Timeline({ person, identified }: { person: string; identified: boolean 
                     )
                 })}
             </ol>
-            <p className="note">Highlighted medicines are antimalarials; point at a medicine to see its dose. A recorded medicine shows what was entered, not that it was taken. Results of HIV, syphilis and hepatitis tests are not shown.</p>
+            <p className="note">Highlighted medicines are antimalarials; point at a medicine to see its dose. A recorded medicine shows what was entered, not that it was taken.{identified ? '' : ' Results of HIV, syphilis and hepatitis tests are not shown.'}</p>
         </Panel>
     )
 }
@@ -332,7 +338,7 @@ const dosing = (m: VisitMed) =>
     [m.dose && `dose ${m.dose}`, m.freq && (m.freq === '1' ? 'once a day' : m.freq === '2' ? 'twice a day' : `${m.freq} times a day`), m.days && `for ${m.days} days`, m.qtyRx && `prescribed ${m.qtyRx}`, m.qty && `given ${m.qty}`].filter(Boolean).join(', ')
 
 /** The deep dive: why the patient is listed, the treatment at the earlier positive, and the facility at the time. */
-function DeepDive({ person, visits }: { person: string; visits: Visit[] }) {
+function DeepDive({ person, visits, identified }: { person: string; visits: Visit[]; identified: boolean }) {
     const { eng, ds } = useStore()
     const pairs = eng.repeats.filter((r) => r.p === person)
     const visitOf = (key: string) => visits.find((v) => person + '|' + v.key === key)
@@ -418,7 +424,17 @@ function DeepDive({ person, visits }: { person: string; visits: Visit[] }) {
             </div>
             <div className="dd-card">
                 <h4>About the patient</h4>
-                <div>{age != null ? `Age ${age}` : 'Age not recorded'}{weight ? ` · ${weight} kg` : ''}</div>
+                {identified && personOf(person) && (
+                    <dl className="dd-attrs">
+                        {personOf(person)!.all.map((a, i) => (
+                            <div key={i}>
+                                <dt>{a.label}</dt>
+                                <dd>{a.value}</dd>
+                            </div>
+                        ))}
+                    </dl>
+                )}
+                <div>{age != null ? `Age ${age} at the last visit` : 'Age not recorded'}{weight ? ` · ${weight} kg` : ''}</div>
                 <div className="t-meta">
                     {visits.length} {visits.length === 1 ? 'visit' : 'visits'} recorded · {new Set(visits.map((v) => v.ou)).size} {new Set(visits.map((v) => v.ou)).size === 1 ? 'facility' : 'facilities'}
                     {visits.some((v) => v.admission) ? ' · admitted at least once' : ''}
