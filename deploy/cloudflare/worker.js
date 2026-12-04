@@ -208,8 +208,141 @@ async function proxy(request, env) {
     return new Response(upstream.body, { status: upstream.status, statusText: upstream.statusText, headers: out })
 }
 
-// External forwarding stays disabled until aggregate provenance can be verified server-side.
 const ok = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } })
+
+// ---------- Ask MARS with DeepSeek (same design as the MNCAH dashboard) ----------
+// The API key is a Cloudflare secret (DEEPSEEK_API_KEY): set it with `npx wrangler secret put DEEPSEEK_API_KEY`. It is
+// never sent to browsers. Only signed-in eRegisters users can call /ai/ask. Only the question and aggregate dashboard
+// statements (counts and percentages for places and periods) are sent: never patient names, IDs, dates of single visits
+// or records, whatever the identified-display switch says. The model may quote a statement only by its reference
+// ([[fact:N]]) or write qualitative text; the browser rejects any other number and any claim of resistance.
+const DS_URL = 'https://api.deepseek.com'
+let MODEL = null
+async function pickModel(env) {
+    if (env.DEEPSEEK_MODEL) return env.DEEPSEEK_MODEL
+    if (MODEL) return MODEL
+    try {
+        const r = await fetch(DS_URL + '/models', { headers: { authorization: `Bearer ${env.DEEPSEEK_API_KEY}` } })
+        const ids = ((await r.json()).data || []).map((m) => m.id)
+        MODEL = ids.find((i) => /chat|flash/i.test(i) && !/reason|r1/i.test(i)) || ids.find((i) => !/reason|r1/i.test(i)) || ids[0] || 'deepseek-chat'
+    } catch {
+        MODEL = 'deepseek-chat'
+    }
+    return MODEL
+}
+async function deepseek(env, messages, maxTokens) {
+    const model = await pickModel(env)
+    const r = await fetch(DS_URL + '/chat/completions', {
+        method: 'POST',
+        headers: { authorization: `Bearer ${env.DEEPSEEK_API_KEY}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ model, messages, response_format: { type: 'json_object' }, temperature: 0.1, max_tokens: maxTokens, stream: false }),
+    })
+    if (!r.ok) throw new Error(`AI service error ${r.status}`)
+    const j = await r.json()
+    const c = (j.choices && j.choices[0]) || {}
+    try {
+        return JSON.parse((c.message && c.message.content) || '')
+    } catch {
+        throw new Error(c.finish_reason === 'length' ? 'AI answer was too long' : 'AI answer was not valid json')
+    }
+}
+async function signedIn(request) {
+    const cookie = request.headers.get('cookie') || ''
+    if (!/JSESSIONID=/.test(cookie)) return false
+    try {
+        const me = await fetch(UPSTREAM + '/api/me?fields=id', { headers: { cookie, 'x-requested-with': 'XMLHttpRequest', accept: 'application/json' }, redirect: 'manual' })
+        return me.status === 200
+    } catch {
+        return false
+    }
+}
+// Best-effort per-session rate limit (per Worker isolate): protects the AI budget from loops and abuse.
+const HITS = new Map()
+function rateLimited(request) {
+    const key = (request.headers.get('cookie') || '').match(/JSESSIONID=([^;]+)/)?.[1] || request.headers.get('cf-connecting-ip') || 'anon'
+    const now = Date.now()
+    const arr = (HITS.get(key) || []).filter((t) => now - t < 600000)
+    arr.push(now)
+    HITS.set(key, arr)
+    if (HITS.size > 5000) HITS.clear()
+    return arr.length > 30 // per 10 minutes
+}
+/** A calendar day: never needed for aggregate statements. */
+const DAY_DATE = /\b\d{1,2}(st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?(\s+\d{4})?\b|\b\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}\b|\b\d{4}-\d{2}-\d{2}\b/i
+/** Text that reads like an individual patient: dropped before the provider call. */
+export const caseLike = (t) =>
+    DAY_DATE.test(String(t)) || /\bMARS-[A-Z0-9]{8}\b/.test(String(t)) ||
+    /\b(mrs?|ms|aged \d+|\d+[- ]years?[- ]old|(she|he) (died|was|had|came|tested|received)|patient name|nin)\b/i.test(String(t))
+/** Free-text questions: remove anything that looks like a personal identifier before it leaves. */
+export const redact = (q) =>
+    String(q)
+        .replace(new RegExp(DAY_DATE.source, 'gi'), '[date removed]')
+        .replace(/\bMARS-[A-Z0-9]{8}\b/g, '[removed]')
+        .replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, '[removed]')
+        .replace(/\bC[MF][A-Z0-9]{12}\b/gi, '[removed]')
+        .replace(/(\+?256|0)\s?7\d{2}\s?\d{3}\s?\d{3}/g, '[removed]')
+        .replace(/\b\d{6,}\b/g, '[removed]')
+        .replace(/\b(?=[A-Za-z0-9]*\d)(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{11}\b/g, '[removed]')
+async function readLimited(request, max) {
+    const len = Number(request.headers.get('content-length') || 0)
+    if (len > max) return null
+    const text = await request.text()
+    return text.length > max ? null : text
+}
+const ASK_SYSTEM = `You are Ask MARS, the assistant of Uganda's Ministry of Health malaria surveillance dashboard (MARS). You answer questions from district and national programme staff using ONLY the verified dashboard statements provided.
+
+RULES
+- Each statement has a reference such as [[fact:3]]. To give any figure, put that reference ALONE on its own line in "answer"; the dashboard shows the full original statement. Never write numbers, percentages, dates or quantities yourself, not even spelled out.
+- Other lines are short qualitative sentences that interpret, compare or explain, using place names exactly as given. Never name or describe individual patients.
+- MARS cannot confirm antimalarial resistance or treatment failure. Never say or imply that a drug is failing, that resistance exists, or that a repeat positive is a treatment failure. Say a pattern "needs a look" and that confirmation needs therapeutic efficacy studies, molecular markers or laboratory investigation.
+- Be careful with causes: use "may reflect", "is consistent with". Repeat positives can be new infections, missed doses or an RDT that stays positive after cure. Data entry problems (see data audit statements) can explain unusual figures.
+- If the statements do not answer the question, say so in one sentence and suggest which dashboard page to open. Do not guess.
+- Clinical treatment advice is out of scope: refer to the Uganda Clinical Guidelines.
+- Formal, clear UK English. 2 to 6 lines. No mention of AI, models or "the statements provided".
+
+OUTPUT
+Return ONLY json: {"answer":["line", "[[fact:2]]", "line"], "page": one of "overview","testing","repeats","journeys","treatment","map","dq","audit","report" or null}`
+
+async function handleAI(request, env, path) {
+    if (path === '/ai/status') {
+        if (!env.DEEPSEEK_API_KEY) return ok({ enabled: false })
+        if (new URL(request.url).searchParams.get('check') !== '1') return ok({ enabled: true })
+        if (!(await signedIn(request))) return ok({ error: 'Sign in to eRegisters first.' }, 401)
+        // connectivity check: lists models with the key (no data sent, no tokens used); never returns the key
+        try {
+            const r = await fetch(DS_URL + '/models', { headers: { authorization: `Bearer ${env.DEEPSEEK_API_KEY}` } })
+            if (!r.ok) return ok({ enabled: true, keyAccepted: false, status: r.status })
+            return ok({ enabled: true, keyAccepted: true, model: await pickModel(env) })
+        } catch {
+            return ok({ enabled: true, keyAccepted: false, error: 'DeepSeek unreachable' })
+        }
+    }
+    if (path !== '/ai/ask') return ok({ error: 'not found' }, 404)
+    if (!env.DEEPSEEK_API_KEY) return ok({ error: 'AI not configured' }, 503)
+    if (request.method !== 'POST') return ok({ error: 'method' }, 405)
+    if (!(await signedIn(request))) return ok({ error: 'Sign in to eRegisters first.' }, 401)
+    if (rateLimited(request)) return ok({ error: 'Too many questions - please wait a few minutes.' }, 429)
+    const raw = await readLimited(request, 40000)
+    if (raw == null) return ok({ error: 'request too large' }, 413)
+    let body
+    try {
+        body = JSON.parse(raw)
+    } catch {
+        return ok({ error: 'bad json' }, 400)
+    }
+    const question = redact(String(body.question || '').slice(0, 500)).trim()
+    if (!question) return ok({ error: 'empty question' }, 400)
+    // numbering must match the browser's list, so a case-like statement is blanked, not removed
+    const facts = (Array.isArray(body.facts) ? body.facts : []).slice(0, 40).map((f) => String(f).slice(0, 600)).map((f) => (caseLike(f) ? '(not available)' : redact(f)))
+    const msg = `Place: ${redact(String(body.place || '').slice(0, 120))}\nPeriod: ${redact(String(body.period || '').slice(0, 120))}\nVerified dashboard statements:\n${facts.map((f, i) => `[[fact:${i + 1}]] ${f}`).join('\n')}\n\nQuestion: ${question}`
+    try {
+        const out = await deepseek(env, [{ role: 'system', content: ASK_SYSTEM }, { role: 'user', content: msg }], 700)
+        const answer = (Array.isArray(out.answer) ? out.answer : []).map((x) => String(x).slice(0, 600)).slice(0, 8)
+        return ok({ answer, page: typeof out.page === 'string' ? out.page : null })
+    } catch (e) {
+        return ok({ error: e instanceof Error ? e.message : 'AI service error' }, 502)
+    }
+}
 
 export default {
     async fetch(request, env) {
@@ -219,9 +352,7 @@ export default {
             return Response.redirect(url.toString(), 301)
         }
         if (url.pathname === '/mars/config') return ok({ identified: identified(env), hmisCheck: env.MARS_HMIS_CHECK === '1' })
-        if (url.pathname === '/ai/status') return ok({ enabled: false })
-        if (url.pathname === '/ai/ask' || url.pathname === '/ai/insights') return ok({ error: 'External AI unavailable' }, 503)
-        if (url.pathname.startsWith('/ai/')) return ok({ error: 'not found' }, 404)
+        if (url.pathname.startsWith('/ai/')) return handleAI(request, env, url.pathname)
         if (PROXIED.test(url.pathname)) {
             try {
                 return await proxy(request, env)

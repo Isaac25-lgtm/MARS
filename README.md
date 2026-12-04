@@ -183,7 +183,7 @@ flowchart LR
 | Gateway and hosting | Cloudflare Worker (`deploy/cloudflare/worker.js`). It serves the app and forwards only the exact reads MARS uses, with every parameter checked against an allowlist. Line-level analytics, raw data-value downloads and wildcard field requests are refused. |
 | Calculation | `src/engine/`, pure functions with no network access, tested against an independent Python reference (`validation/mars_reference.py`) |
 | Maps | Facility points and sub-county boundaries from eRegisters' own organisation-unit geometry |
-| Ask MARS | Rule-based answers from dashboard figures, in the browser. External AI is off. |
+| Ask MARS | Recognised questions are answered in the browser from the engine. Other questions ("why", "explain", "compare") go to DeepSeek through the gateway when the `DEEPSEEK_API_KEY` secret is set (`npx wrangler secret put DEEPSEEK_API_KEY`), for signed-in users only, with aggregate statements for places and periods. Patient names, IDs and records are never sent. The model may quote a statement only by reference; any other number and any claim of resistance is dropped. |
 
 ### Switches (Cloudflare variables, `wrangler.jsonc`)
 

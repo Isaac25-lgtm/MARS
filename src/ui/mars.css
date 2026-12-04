@@ -108,3 +108,8 @@ details summary{cursor:pointer;margin:8px 0;font-size:13px;color:#1f5c82}
 .audit-item:not(.hit) .audit-n{color:#7cc47f}
 .audit-item p{margin:6px 0 4px 74px;font-size:13px;line-height:1.5}
 .audit-fac{margin:4px 0 6px 74px;width:auto;min-width:320px}
+
+/* Ask MARS with DeepSeek */
+.ask-lines p{margin:0 0 6px}
+.ask-lines p:last-child{margin-bottom:0}
+.ask-ai{margin-top:6px;font-size:11px;color:var(--ink2)}
