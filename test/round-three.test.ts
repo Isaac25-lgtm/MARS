@@ -66,12 +66,12 @@ it('only dihydroartemisinin products count as DHA-PPQ; other piperaquine and art
 
 it('full-course check for AL and DHA-PPQ tablets by weight, in mg', () => {
     expect([4, 5, 7.9, 8, 10.9, 11, 16.9, 17, 24.9, 25, 35.9, 36, 59.9, 60, 79.9, 80].map(dhaDailyMg)).toEqual([null, 20, 20, 30, 30, 40, 40, 60, 60, 80, 80, 120, 120, 160, 160, 200])
-    // the live case of 4 Dec 2026: 13 kg child, three DHA-PPQ 20/160 tablets
-    expect(courseCheck('Dihydroartemisinin/Piperaquine 20/160mg Tablet', 3, 13)).toEqual({ want: 120, given: 60, part: 'dihydroartemisinin' })
-    expect(courseCheck('Dihydroartemisinin/Piperaquine 80mg/640mg Tablet', 3, 30)).toEqual({ want: 240, given: 240, part: 'dihydroartemisinin' })
-    expect(courseCheck('Artemether/Lumefantrine 20mg/120mg Tablet', 24, 40)).toEqual({ want: 480, given: 480, part: 'artemether' })
-    expect(courseCheck('Artemether/Lumefantrine 80mg/480mg Tablet', 3, 40)).toEqual({ want: 480, given: 240, part: 'artemether' })
-    expect(courseCheck('Artemether/Lumefantrine 15mg/90mg/5ml Suspension', 60, 10)).toBeNull()
-    expect(courseCheck('Artesunate 60mg Injection', 3, 40)).toBeNull()
-    expect(courseCheck('Artemether/Lumefantrine 20mg/120mg Tablet', 6, 3)).toBeNull()
+    // Synthetic example with the dispensing unit explicitly set to tablets.
+    expect(courseCheck('Dihydroartemisinin/Piperaquine 20/160mg Tablet', 3, 13, 'tablet')).toEqual({ want: 120, given: 60, part: 'dihydroartemisinin' })
+    expect(courseCheck('Dihydroartemisinin/Piperaquine 80mg/640mg Tablet', 3, 30, 'tablet')).toEqual({ want: 240, given: 240, part: 'dihydroartemisinin' })
+    expect(courseCheck('Artemether/Lumefantrine 20mg/120mg Tablet', 24, 40, 'tablet')).toEqual({ want: 480, given: 480, part: 'artemether' })
+    expect(courseCheck('Artemether/Lumefantrine 80mg/480mg Tablet', 3, 40, 'tablet')).toEqual({ want: 480, given: 240, part: 'artemether' })
+    expect(courseCheck('Artemether/Lumefantrine 15mg/90mg/5ml Suspension', 60, 10, 'tablet')).toBeNull()
+    expect(courseCheck('Artesunate 60mg Injection', 3, 40, 'tablet')).toBeNull()
+    expect(courseCheck('Artemether/Lumefantrine 20mg/120mg Tablet', 6, 3, 'tablet')).toBeNull()
 })

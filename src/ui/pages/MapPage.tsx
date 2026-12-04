@@ -19,7 +19,7 @@ export function MapPage() {
         <div className="page">
             <PageHead
                 title="Map"
-                lede={`By ${level === 'subcounty' ? 'sub-county' : 'district'}, with health facilities as circles. ${rag ? 'Red: most patients positive again; yellow: fewer; green: none' : 'Darker means more, not worse'}. Grey means no data.`}
+                lede={`By ${level === 'subcounty' ? 'sub-county' : level}, with health facilities as circles. ${rag ? 'Red: most patients positive again; yellow: fewer; green: none' : 'Darker means more, not worse'}. Grey means no data.`}
             />
             <div className="grid3 g-two">
                 <Panel
@@ -39,7 +39,7 @@ export function MapPage() {
                 </Panel>
                 <Panel title="Ranked" sub="same figures as the map" name="Map ranking">
                     <DataTable
-                        head={[level === 'subcounty' ? 'Sub-county' : 'District', m.label]}
+                        head={[level === 'facility' ? 'Facility' : level === 'subcounty' ? 'Sub-county' : 'District', m.label]}
                         num={[1]}
                         rows={rows.map((r) => [
                             <span className="click" onClick={() => select(r.id)}>

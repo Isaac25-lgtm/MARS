@@ -9,7 +9,7 @@
 // Patient details: person records (tracker/trackedEntities: names, phone numbers) are refused unless identified display
 //           is switched on for MoH hosting (MARS_IDENTIFIED=1). Events never carry names.
 // Blocked:  every other write (data values, events, enrollments, metadata, users, ...): 403.
-import { ANTIMALARIALS, DE, HMIS105, MALARIA_TESTS, PROGRAM, STAGES, STOCK } from '../../src/config/eregisters.ts'
+import { ANTIMALARIALS, DE, DETAIL, HIDDEN_RESULTS, HMIS105, MALARIA_TESTS, PROGRAM, STAGES, STOCK } from '../../src/config/eregisters.ts'
 
 const UPSTREAM = 'https://eregisters.health.go.ug'
 const PROXIED = /^\/(api|dhis-web-commons|dhis-web-commons-security)(\/|$)/
@@ -96,6 +96,46 @@ function eventsAllowed(params) {
             (stage === STAGES.medicine && filter === `${DE.medicine}:in:${Object.keys(ANTIMALARIALS).join(';')}`))
 }
 
+const journeyFields = {
+    [STAGES.visit]: new Set([DE.diagnosis, DETAIL.age, DETAIL.weight, DETAIL.temperature, DETAIL.symptoms, DETAIL.patientType,
+        DETAIL.referralIn, DETAIL.transferIn, DETAIL.emergency, DETAIL.outcome, DETAIL.ward, DETAIL.admitted, DETAIL.discharged,
+        DETAIL.ipdStatus, DETAIL.dischargeDx, DETAIL.transfusion]),
+    [STAGES.lab]: new Set([DE.parent, DE.testType, DE.result, DETAIL.specimenRejected]),
+    [STAGES.medicine]: new Set([DE.parent, DE.medicine, DE.qtyGiven, DE.qtyPrescribed, DE.notDispensedReason,
+        DETAIL.dose, DETAIL.frequency, DETAIL.duration]),
+}
+const districtFields = {
+    [STAGES.lab]: new Set([DE.parent, DE.testType, DE.result]),
+    [STAGES.medicine]: new Set([DE.parent, DE.medicine, DE.qtyGiven, DE.qtyPrescribed]),
+}
+
+// Apply the projection before the response enters browser memory, including for identified sessions.
+export function projectEvents(page, params) {
+    const journey = params.has('trackedEntity')
+    const project = e => {
+        const event = { event: e.event }
+        if (params.get('fields') === 'event') return event
+        const stage = journey ? e.programStage : params.get('programStage')
+        const fields = (journey ? journeyFields : districtFields)[stage]
+        const values = e.dataValues ?? []
+        const types = values.filter(d => d.dataElement === DE.testType)
+        const type = types.length === 1 ? String(types[0].value || '').trim() : ''
+        const visibleResult = type && !HIDDEN_RESULTS.test(type)
+        return { ...event, ...(journey ? { programStage: stage } : { trackedEntity: e.trackedEntity }),
+            orgUnit: e.orgUnit, occurredAt: e.occurredAt,
+            dataValues: values.filter(d => fields?.has(d.dataElement) && (d.dataElement !== DE.result || visibleResult))
+                .map(({ dataElement, value }) => ({ dataElement, value })),
+        }
+    }
+    const out = { total: page.total, page: page.page, pageCount: page.pageCount, pageSize: page.pageSize }
+    if (page.pager) {
+        const { total, page: number, pageSize, pageCount } = page.pager
+        out.pager = { total, page: number, pageSize, pageCount }
+    }
+    for (const key of ['instances','events']) if (Array.isArray(page[key])) out[key] = page[key].map(project)
+    return out
+}
+
 async function proxy(request, env) {
     const url = new URL(request.url)
     const path = url.pathname
@@ -142,6 +182,12 @@ async function proxy(request, env) {
     out.delete('strict-transport-security')
     out.set('cache-control', 'no-store')
     out.set('x-robots-tag', 'noindex, nofollow')
+    if (method === 'GET' && EVENTS.test(path) && upstream.status === 200) {
+        const page = projectEvents(await upstream.json(), url.searchParams)
+        for (const key of ['content-length', 'content-encoding', 'etag']) out.delete(key)
+        out.set('content-type', 'application/json')
+        return new Response(JSON.stringify(page), { status: 200, headers: out })
+    }
     return new Response(upstream.body, { status: upstream.status, statusText: upstream.statusText, headers: out })
 }
 

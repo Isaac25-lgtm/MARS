@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { anonId } from '../../data/transform'
-import { DRUG_GROUPS, EVIDENCE, evidence, REPEAT, repeatSpecies, slideAtRepeat, slidePositiveAtRepeat, type DrugOutcome, type Evidence } from '../../engine/engine'
+import { DRUG_GROUPS, EVIDENCE, evidence, REPEAT, repeatSpecies, repeatSlideNote, slideAtRepeat, slidePositiveAtRepeat, type DrugOutcome, type Evidence } from '../../engine/engine'
 import { dayLabel } from '../../engine/periods'
 import { CountBars, DataTable, LineChart } from '../charts'
 import { Caution, Kpi, monthPers, PageHead, TestFilterSelect } from '../common'
@@ -79,14 +79,14 @@ export function Repeats() {
                 <Kpi
                     label="Confirmed by a positive slide (B/s)"
                     value={fint(pairs.filter(slidePositiveAtRepeat).length)}
-                    sub={`repeats with a positive slide at the return visit; ${fint(tiers[0].pairs.length + tiers[1].pairs.length + tiers[2].pairs.length)} P. falciparum or species not recorded`}
+                    sub={`repeats with a positive slide at the return visit; ${fint(tiers[0].pairs.length + tiers[1].pairs.length + tiers[2].pairs.length)} P. falciparum, mixed or species not recorded`}
                 />
                 <Kpi label="Slide taken at the return visit" value={pairs.length ? `${fmt((100 * slides) / pairs.length)}%` : '—'} sub={`${fint(slides)} of ${fint(pairs.length)} repeats. A suspected treatment failure should be confirmed by microscopy.`} />
                 <Kpi label="Antimalarial recorded at the earlier visit" value={pairs.length ? `${fmt((100 * treatedFirst) / pairs.length)}%` : '—'} sub={`${fint(treatedFirst)} of ${fint(pairs.length)}`} />
             </div>
 
             <div className="grid3">
-                <Panel title="How strong is the evidence?" sub="strongest first" name="Evidence">
+                <Panel title="How strong is the evidence?" sub="Strongest first. Species comes from the return visit when recorded, otherwise the earlier positive." name="Evidence">
                     {pairs.length ? (
                         <table className="mini-tbl ev-tbl">
                             <thead>
@@ -167,7 +167,7 @@ export function Repeats() {
                                 dayLabel(r.first.d),
                                 dayLabel(r.second.d),
                                 r.gap,
-                                `${methods(r.first.methods)} → ${methods(r.second.methods)}` + (slideAtRepeat(r) && !r.second.methods.includes('bs') ? ' (slide negative)' : ''),
+                                `${methods(r.first.methods)} → ${methods(r.second.methods)}` + (repeatSlideNote(r) ? ` (${repeatSlideNote(r)})` : ''),
                                 speciesLabel(repeatSpecies(r)) || <span className="muted">not recorded</span>,
                                 r.first.antimalarial ? r.first.meds.join(', ') : <span className="muted">not recorded</span>,
                                 <button type="button" className="more-btn" onClick={() => openJourney(r.p)}>
