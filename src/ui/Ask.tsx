@@ -1,5 +1,8 @@
 // Ask MARS: answers questions about the dashboard's figures for any place and period the account can see, and opens the
-// right page. Answers come from the calculation engine and the question stays in the browser.
+// right page. When a DeepSeek key is configured, DeepSeek answers every question (owner, 4 Dec 2026) through the
+// gateway, with aggregate statements only; the engine's own answer to the question, when it has one, is the first
+// statement. The model may quote a statement only by reference, and any other number or a claim of resistance is
+// dropped (src/ai/factReferences.ts). Without a key, or if DeepSeek fails, the engine answers.
 import { useEffect, useRef, useState } from 'react'
 import { REPEAT } from '../engine/engine'
 import { customPeriod, MON, type PeriodSets } from '../engine/periods'
@@ -8,12 +11,29 @@ import { Rich } from './common'
 import { fint, fmt } from './format'
 import { CAUTION, topFacilities } from './insights'
 import { dataAudit } from '../engine/audit'
-import { useStore, type Page } from './store'
+import { askFacts } from '../ai/askFacts'
+import { resolveFactLine } from '../ai/factReferences'
+import { PAGES, useStore, type Page } from './store'
 
 const SUGG = ['How many tested positive again this month?', 'Which facilities have the most patients positive again?', 'Positivity last month', 'Is antimalarial resistance confirmed?', 'AL stock-outs', 'Tests with no result', 'Show me patient journeys']
 /** A named period that is not loaded: answered with "no data", never silently replaced by another period. */
 const NO_PERIOD: Period = { id: 'none', label: 'that period', months: [] }
-type Msg = { me: boolean; text: string; go?: { unit: string; page: Page; period?: Period } }
+type Msg = { me: boolean; text: string; go?: { unit: string; page: Page; period?: Period }; lines?: string[]; ai?: boolean; pending?: boolean }
+
+/** Ask DeepSeek through the gateway. Returns the lines that survive the fact-reference checks, or null. */
+async function askAI(question: string, place: string, period: string, facts: string[]): Promise<{ lines: string[]; page: Page | null } | null> {
+    const r = await fetch('/ai/ask', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ question, place, period, facts }),
+    })
+    if (!r.ok) return null
+    const j = await r.json()
+    const lines = (Array.isArray(j.answer) ? j.answer : []).map((x: unknown) => resolveFactLine(String(x), facts)).filter((x: string | null): x is string => !!x)
+    const page = (PAGES as readonly string[]).includes(j.page) ? (j.page as Page) : null
+    return lines.length ? { lines, page } : null
+}
 const PAGE_NAME: Record<Page, string> = { overview: 'Overview', testing: 'Testing', repeats: 'Positive again', journeys: 'Patient journeys', treatment: 'Treatment & stock', map: 'Map', dq: 'Data quality', audit: 'Data audit', report: 'Report' }
 
 export function findPeriod(t: string, P: PeriodSets): Period | null {
@@ -43,6 +63,13 @@ export default function Ask() {
     const [open, setOpen] = useState(false)
     const [msgs, setMsgs] = useState<Msg[]>([])
     const [q, setQ] = useState('')
+    const [aiOn, setAiOn] = useState(false)
+    useEffect(() => {
+        fetch('/ai/status', { credentials: 'same-origin' })
+            .then((r) => (r.ok ? r.json() : { enabled: false }))
+            .then((j) => setAiOn(!!j.enabled))
+            .catch(() => setAiOn(false))
+    }, [])
     const body = useRef<HTMLDivElement>(null)
     const inp = useRef<HTMLInputElement>(null)
     useEffect(() => {
@@ -137,9 +164,37 @@ export default function Ask() {
         } catch {
             a = null
         }
+        const navigate = /\b(open|go to|take me|show me|navigate)\b/i.test(text)
+        // DeepSeek answers every question when configured; "open ..." requests still go straight to the page
+        const useAI = aiOn && !navigate
+        if (useAI) {
+            const t = ' ' + text.toLowerCase() + ' '
+            const u = findUnit(t) || st.unit
+            const per = findPeriod(t, P) || CUR
+            if (!per.months.length) {
+                setMsgs((m) => [...m, { me: true, text }, { me: false, text: `There is no data for ${per.label} yet.` }])
+                return
+            }
+            // the engine's exact answer comes first, so the precise figure asked for can always be quoted
+            const own = a?.text ? a.text.replace(/\*\*/g, '') : null
+            const facts = [...(own ? [own] : []), ...askFacts(eng, u, per, S.M)].slice(0, 40)
+            const id = Date.now()
+            setMsgs((m) => [...m, { me: true, text }, { me: false, text: 'Thinking…', pending: true, ai: true, lines: [String(id)] }])
+            const done = (msg: Msg) => setMsgs((m) => m.map((x) => (x.pending && x.lines?.[0] === String(id) ? msg : x)))
+            askAI(text, ds.units[u]?.name || '', per.label, facts)
+                .then((res) =>
+                    done(
+                        res
+                            ? { me: false, text: '', lines: res.lines, ai: true, go: res.page ? { unit: u, period: per, page: res.page } : a?.go }
+                            : a || { me: false, text: 'I could not answer that from the dashboard figures. Try naming a place, a period or a topic such as testing, patients positive again, treatment or data audit.' }
+                    )
+                )
+                .catch(() => done(a || { me: false, text: 'The assistant could not be reached. Questions about specific figures still work: try a suggestion below.' }))
+            return
+        }
         const msg = a || { me: false, text: "I didn't recognise a topic. Ask about testing, positivity, patients positive again, treatment, stock or data quality, and name a place or period if you like." }
         setMsgs((m) => [...m, { me: true, text }, msg])
-        if (msg.go && /\b(open|go to|take me|show me|navigate)\b/i.test(text)) openTarget(msg.go)
+        if (msg.go && navigate) openTarget(msg.go)
     }
     const openTarget = (g: { unit: string; page: Page; period?: Period }) => {
         if (g.unit !== st.unit) select(g.unit)
@@ -169,7 +224,18 @@ export default function Ask() {
                     <div className="ask-body" ref={body} aria-live="polite">
                         {msgs.map((m, i) => (
                             <div key={i} className={`ask-m ${m.me ? 'me' : 'bot'}`}>
-                                {m.me ? m.text : <Rich text={m.text} />}
+                                {m.me ? m.text : m.lines && !m.pending ? (
+                                    <div className="ask-lines">
+                                        {m.lines.map((l, k) => (
+                                            <p key={k}>
+                                                <Rich text={l} />
+                                            </p>
+                                        ))}
+                                    </div>
+                                ) : (
+                                    <Rich text={m.text} />
+                                )}
+                                {!m.me && m.ai && !m.pending && <div className="ask-ai">AI-assisted · every figure is quoted from the dashboard</div>}
                                 {!m.me && m.go && (
                                     <div className="ask-how">
                                         <a className="ask-open" onClick={() => openTarget(m.go!)}>
@@ -202,7 +268,10 @@ export default function Ask() {
                             </svg>
                         </button>
                     </form>
-                    <div className="ask-note">Answers use the dashboard figures your account can see. Patient details are never sent anywhere.</div>
+                    <div className="ask-note">
+                        Answers use the dashboard figures your account can see.{' '}
+                        {aiOn ? 'Some questions are answered with DeepSeek, which receives only summary figures for places, never patient names or records. Do not type patient details.' : 'Patient details are never sent anywhere.'}
+                    </div>
                 </div>
             )}
             <button type="button" className={`ask-fab ${open ? 'on' : ''}`} aria-haspopup="dialog" onClick={() => setOpen(!open)}>

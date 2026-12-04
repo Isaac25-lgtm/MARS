@@ -2,7 +2,10 @@
     // Hosted build of MARS: static app + narrow, read-only, same-origin gateway to eRegisters (see worker.js).
     // Switches (Cloudflare variables): MARS_IDENTIFIED=1 shows patient names and every person detail, with nothing
     // hidden (on during development at the owner's request, 4 Dec 2026; set to "0" before the presentation);
-    // MARS_HMIS_CHECK=1 turns on the HMIS 105 comparison. Ask MARS answers locally in the browser.
+    // MARS_HMIS_CHECK=1 turns on the HMIS 105 comparison.
+    // Ask MARS with DeepSeek: the key is a Cloudflare secret, never in this file or the repository:
+    //   npx wrangler secret put DEEPSEEK_API_KEY      (paste the key when asked; it takes effect at once)
+    // Optional: DEEPSEEK_MODEL to pin a model. Without the secret, Ask MARS answers from the dashboard only.
     "name": "mars-dashboard",
     "main": "worker.js",
     "compatibility_date": "2026-11-27",

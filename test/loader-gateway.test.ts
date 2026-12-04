@@ -135,14 +135,15 @@ describe('gateway (worker.js)', async () => {
         expect((await call(prefix + '&dimension=unsupportedDimension')).status).toBe(403)
         expect((await call(prefix + '&unexpectedParameter=value')).status).toBe(403)
     })
-    it('does not send caller text to an external provider', async () => {
-        upstreamOk()
+    // Owner decision, 4 Dec 2026: Ask MARS uses DeepSeek (as MNCAH). Nothing is forwarded without a key and a signed-in
+    // eRegisters session; see test/ask-deepseek.test.ts for redaction and what is sent.
+    it('forwards caller text only with a key and a signed-in eRegisters session', async () => {
+        vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 302 })))
         const e = env({ DEEPSEEK_API_KEY: 'synthetic-key', DEEPSEEK_MODEL: 'synthetic-model' })
-        expect(await (await call('/ai/status', 'GET', e)).json()).toEqual({ enabled: false })
+        expect(await (await call('/ai/status', 'GET', e)).json()).toEqual({ enabled: true })
         const response = await worker.fetch(new Request('https://mars.example/ai/ask', {
             method: 'POST', headers: { cookie: 'JSESSIONID=synthetic' }, body: JSON.stringify({ question: 'Synthetic Person' }),
         }), e)
-        expect(response.status).toBe(503)
-        expect(fetch).not.toHaveBeenCalled()
-    })
-})
+        expect(response.status).toBe(401)
+        expect((fetch as any).mock.calls.every(([u]: [string]) => !String(u).includes('deepseek'))).toBe(true)
+    })})
